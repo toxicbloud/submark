@@ -9,11 +9,11 @@ function(submark_add_test name)
   target_compile_features(${name} PRIVATE cxx_std_20)
 endfunction()
 
-submark_add_test(test_radial tests/test_radial.cpp)
-submark_add_test(test_animation tests/test_animation.cpp)
+submark_add_test(test_radial test_radial.cpp)
+submark_add_test(test_animation test_animation.cpp)
 
 if(SUBMARK_BUILD_GLB)
-  add_executable(test_glb_patcher tests/test_glb_patcher.cpp)
+  add_executable(test_glb_patcher test_glb_patcher.cpp)
   target_link_libraries(test_glb_patcher
     PRIVATE submark::glb Catch2::Catch2WithMain)
   target_compile_features(test_glb_patcher PRIVATE cxx_std_20)

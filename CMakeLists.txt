@@ -26,9 +26,9 @@ endif()
 # Options (README, p89): tests/CLI/docs default OFF when consumed as subproject.
 include(GNUInstallDirs)
 if(PROJECT_IS_TOP_LEVEL)
-  set(_submark_top DEFAULT ON)
+  set(_submark_top ON)
 else()
-  set(_submark_top DEFAULT OFF)
+  set(_submark_top OFF)
 endif()
 
 option(SUBMARK_BUILD_GLB      "In-place .glb mesh and animation patcher (cgltf)"   ON)
@@ -58,27 +58,92 @@ if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CPM.cmake")
 endif()
 include(cmake/CPM.cmake)
 
-CPMAddPackage("gh:LocoDidier/Eigen#3.4.0" OPTIONS "EIGEN_BUILD_DOC OFF")
-CPMAddPackage("gh:jezs/Spectra#1.0.1")
-CPMAddPackage("gh:jkivic/pocketfft#v1.0")
+# Eigen lives on GitLab (libeigen/eigen); the gh: mirror is not the upstream.
+CPMAddPackage(
+  NAME Eigen3
+  GITLAB_REPOSITORY libeigen/eigen
+  GIT_TAG 3.4.0
+  OPTIONS
+    "EIGEN_BUILD_DOC OFF"
+    "BUILD_TESTING OFF"
+    "EIGEN_BUILD_PKGCONFIG OFF")
+
+# Spectra (yixuan/spectra) is an INTERFACE target that already links Eigen3::Eigen,
+# so it must come after Eigen is available.
+CPMAddPackage(
+  NAME Spectra
+  GITHUB_REPOSITORY yixuan/spectra
+  GIT_TAG v1.0.1
+  OPTIONS "SPECTRA_INSTALL OFF")
+
+# Spectra exposes a plain `Spectra` INTERFACE target in the build tree (the
+# `Spectra::Spectra` alias only exists after install/export), so create the
+# namespaced alias consumers expect.
+if(TARGET Spectra AND NOT TARGET Spectra::Spectra)
+  add_library(Spectra::Spectra ALIAS Spectra)
+endif()
 
 if(SUBMARK_BUILD_GLB)
-  CPMAddPackage("gh:jkan/cgltf#v1.14")
+  # cgltf: single-header glTF loader (cgltf.h). No upstream CMake, so fetch the
+  # headers and expose an INTERFACE target. The consumer TU defines
+  # CGLTF_IMPLEMENTATION before including <cgltf.h>.
+  CPMAddPackage(
+    NAME cgltf
+    GITHUB_REPOSITORY jkuhlmann/cgltf
+    GIT_TAG v1.14
+    DOWNLOAD_ONLY ON)
+  if(NOT TARGET cgltf)
+    add_library(cgltf INTERFACE)
+    target_include_directories(cgltf SYSTEM INTERFACE ${cgltf_SOURCE_DIR})
+  endif()
 endif()
 
 if(SUBMARK_BUILD_TEXTURE)
-  CPMAddPackage("gh:nothings/stb#80c853d")   # pinned by commit
+  # stb is header-only with no CMake; fetch sources and expose an INTERFACE target.
+  CPMAddPackage(
+    NAME stb
+    GITHUB_REPOSITORY nothings/stb
+    GIT_TAG 80c853d663f9359b9e898a8f49d1f0fbf1a6a2d6
+    DOWNLOAD_ONLY ON)
+  if(NOT TARGET stb)
+    add_library(stb INTERFACE)
+    target_include_directories(stb SYSTEM INTERFACE ${stb_SOURCE_DIR})
+  endif()
 endif()
 
 if(SUBMARK_BUILD_AUDIO)
-  CPMAddPackage("gh:mackron/dr_libs#latest") # pinned by commit in CI
+  # dr_libs is header-only (dr_wav/dr_flac/dr_mp3). Fetch and expose an INTERFACE
+  # target named `dr_libs` pointing at the headers' directory.
+  CPMAddPackage(
+    NAME dr_libs
+    GITHUB_REPOSITORY mackron/dr_libs
+    GIT_TAG master
+    DOWNLOAD_ONLY ON)
+  if(NOT TARGET dr_libs)
+    add_library(dr_libs INTERFACE)
+    target_include_directories(dr_libs SYSTEM INTERFACE ${dr_libs_SOURCE_DIR})
+  endif()
+  # pocketfft (header-only, no upstream CMake) provides pocketfft_hdronly.h.
+  CPMAddPackage(
+    NAME pocketfft
+    GITHUB_REPOSITORY mreineck/pocketfft
+    GIT_TAG release_for_eigen
+    DOWNLOAD_ONLY ON)
+  if(NOT TARGET pocketfft)
+    add_library(pocketfft INTERFACE)
+    target_include_directories(pocketfft SYSTEM INTERFACE ${pocketfft_SOURCE_DIR})
+  endif()
 endif()
 
 if(SUBMARK_BUILD_ASSIMP)
-  CPMAddPackage("gh:assimp/assimp#v5.4.3"
-    OPTIONS "ASSIMP_BUILD_ASSIMP_TOOLS OFF"
-            "ASSIMP_BUILD_TESTS OFF"
-            "ASSIMP_BUILD_ZLIB ON")
+  CPMAddPackage(
+    NAME assimp
+    GITHUB_REPOSITORY assimp/assimp
+    GIT_TAG v5.4.3
+    OPTIONS
+      "ASSIMP_BUILD_ASSIMP_TOOLS OFF"
+      "ASSIMP_BUILD_TESTS OFF"
+      "ASSIMP_BUILD_ZLIB ON")
 endif()
 
 if(SUBMARK_BUILD_PYTHON)
@@ -91,12 +156,22 @@ if(SUBMARK_BUILD_PYTHON)
   if(_nb_ret EQUAL 0 AND EXISTS "${NANOBIND_DIR}/nanobindConfig.cmake")
     find_package(nanobind CONFIG REQUIRED HINTS "${NANOBIND_DIR}")
   else()
-    CPMAddPackage("gh:wjakka/nanobind#v2.4.0" OPTIONS "nanobind_INSTALL OFF")
+    CPMAddPackage(
+      NAME nanobind
+      GITHUB_REPOSITORY wjakob/nanobind
+      GIT_TAG v2.15.0
+      OPTIONS "NANOBIND_INSTALL OFF")
   endif()
 endif()
 
 if(SUBMARK_BUILD_TESTS)
-  CPMAddPackage("gh:catchorg/Catch2#v3.7.1")
+  CPMAddPackage(
+    NAME Catch2
+    GITHUB_REPOSITORY catchorg/Catch2
+    GIT_TAG v3.7.1
+    OPTIONS
+      "CATCH2_BUILD_TESTS OFF"
+      "CATCH2_INSTALL OFF")
   list(APPEND CMAKE_MODULE_PATH ${Catch2_SOURCE_DIR}/extras)
   include(Catch)
 endif()

@@ -268,7 +268,7 @@ Result<EmbedStats> embed_spectral(MeshView mesh, std::span<const std::byte> key,
         U.row(static_cast<Eigen::Index>(i)) =
             (wf0.value.inv_sqrt_cov * (to_eigen(mesh.vertices[i]) - wf0.value.mean)).transpose();
 
-    std::vector<Vec3d> cur = mesh.vertices;  // working copy for re-whitening lock
+    std::vector<Vec3d> cur(mesh.vertices.begin(), mesh.vertices.end());  // working copy for re-whitening lock
     int active_pairs = 0;
 
     for (int pass = 0; pass < cfg.embed_passes; ++pass) {
