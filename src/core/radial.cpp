@@ -176,46 +176,125 @@ Result<EmbedStats> embed_radial(MeshView mesh, std::span<const std::byte> key, c
     if (out.size() != mesh.vertices.size()) return Result<EmbedStats>::failure(Status::BufferSizeMismatch);
     if (key.empty()) return Result<EmbedStats>::failure(Status::InvalidConfig);
 
+    // Informed Embedding (Cho et al.): instead of a single fixed gamma, solve a
+    // per-bin warp exponent alpha_k (bisection) that drives the area-weighted
+    // bin mean toward the QIM target 0.5 + bit_k * delta_target, then re-run a
+    // second pass against the re-whitened geometry to absorb the few vertices
+    // that crossed a bin boundary. This cancels the host-shape interference that
+    // caps a fixed-gamma t around 4 on low-poly meshes.
+    constexpr double kGammaMax = 0.28;    // |alpha-1| bounded to [1-gMax, 1/(1-gMax)]
+    constexpr double kDeltaTarget = 0.07; // per-bit target offset from 0.5
+    constexpr int kPasses = 2;
+
     auto cache_res = detail::build_radial_cache(mesh, cfg);
     if (!cache_res.ok()) return Result<EmbedStats>::failure(cache_res.status);
-    const auto& cache = cache_res.value;
 
     const size_t n = mesh.vertices.size();
-    const double bin_w = (cache.r_hi - cache.r_lo) / static_cast<double>(cfg.num_bins);
+    std::vector<Vec3d> orig_copy(mesh.vertices.begin(), mesh.vertices.end());
     auto bits = detail::derive_balanced_signs(key, cfg.num_bins);
 
-    // Keep an owned copy of original vertices in case out aliases mesh.vertices.
-    std::vector<Vec3d> orig_copy(mesh.vertices.begin(), mesh.vertices.end());
-    std::vector<Vec3d> u_warped(n);
-    for (size_t i = 0; i < n; ++i) {
-        detail::EigenVec3 p(orig_copy[i].x, orig_copy[i].y, orig_copy[i].z);
-        detail::EigenVec3 ui = cache.frame.inv_sqrt_cov * (p - cache.frame.mean);
-        double ri = cache.radii[i];
-        if (ri >= cache.r_lo && ri < cache.r_hi && ri >= 1e-12) {
-            int k = std::clamp(static_cast<int>((ri - cache.r_lo) / bin_w), 0, cfg.num_bins - 1);
-            double start = cache.r_lo + k * bin_w;
-            double t = std::clamp((ri - start) / bin_w, 0.0, 1.0);
-            // Power-law warp: expanding shells for +1 bits, compressing for -1.
-            double alpha = (bits[static_cast<size_t>(k)] > 0.0) ? (1.0 - cfg.gamma) : (1.0 / (1.0 - cfg.gamma));
-            double r_new = start + std::pow(t, alpha) * bin_w;
-            ui *= (r_new / ri);
+    // alpha_lo/alpha_hi bracket for the per-bin exponent.
+    const double alpha_lo = 1.0 - kGammaMax;
+    const double alpha_hi = 1.0 / (1.0 - kGammaMax);
+
+    // Current working geometry in physical space; each pass re-whitens from it.
+    std::vector<Vec3d> cur = orig_copy;
+
+    for (int pass = 0; pass < kPasses; ++pass) {
+        auto cache = detail::build_radial_cache(MeshView{cur, mesh.triangles}, cfg);
+        if (!cache.ok()) return Result<EmbedStats>::failure(cache.status);
+        const auto& cc = cache.value;
+        const double bin_w = (cc.r_hi - cc.r_lo) / static_cast<double>(cfg.num_bins);
+
+        // Gather per-bin weighted (t, weight) of every vertex under this pass's cache.
+        const int K = cfg.num_bins;
+        std::vector<std::vector<size_t>> bin_members(static_cast<size_t>(K));
+        std::vector<double> bin_wsum(static_cast<size_t>(K), 0.0);
+        std::vector<double> rr(n);
+        std::vector<double> tt(n, 0.0);
+        for (size_t i = 0; i < n; ++i) {
+            detail::EigenVec3 p(cur[i].x, cur[i].y, cur[i].z);
+            detail::EigenVec3 ui = cc.frame.inv_sqrt_cov * (p - cc.frame.mean);
+            rr[i] = ui.norm();
+            double ri = rr[i];
+            if (ri >= cc.r_lo && ri < cc.r_hi && ri >= 1e-12) {
+                int k = std::clamp(static_cast<int>((ri - cc.r_lo) / bin_w), 0, K - 1);
+                auto ku = static_cast<size_t>(k);
+                double start = cc.r_lo + k * bin_w;
+                double t = std::clamp((ri - start) / bin_w, 0.0, 1.0);
+                tt[i] = t;
+                bin_members[ku].push_back(i);
+                bin_wsum[ku] += cc.weights[i];
+            }
         }
-        u_warped[i] = {ui.x(), ui.y(), ui.z()};
+
+        // Solve each bin's alpha_k by bisection so the weighted post-warp mean
+        // equals the target. mean_warp(alpha) = sum(w*t^alpha)/sum(w) is monotone
+        // in alpha, so 8 bisection steps are plenty.
+        std::vector<double> alpha(static_cast<size_t>(K), 1.0);
+        for (int k = 0; k < K; ++k) {
+            auto ku = static_cast<size_t>(k);
+            if (bin_wsum[ku] <= 1e-12 || bin_members[ku].empty()) continue;
+            const double target = 0.5 + bits[ku] * kDeltaTarget;
+            auto mean_warp = [&](double a) {
+                double num = 0.0;
+                for (size_t idx : bin_members[ku]) num += cc.weights[idx] * std::pow(tt[idx], a);
+                return num / bin_wsum[ku];
+            };
+            // For t in (0,1), mean_warp(a) = sum(w*t^a)/sum(w) is strictly
+            // DECREASING in a: mean_warp(alpha_lo) is the max, mean_warp(alpha_hi)
+            // the min. Bisect to hit the target, invariant mean_warp(lo)>target>
+            // mean_warp(hi).
+            const double f_max = mean_warp(alpha_lo);
+            const double f_min = mean_warp(alpha_hi);
+            if (target >= f_max) {
+                alpha[ku] = alpha_lo;
+            } else if (target <= f_min) {
+                alpha[ku] = alpha_hi;
+            } else {
+                double lo = alpha_lo, hi = alpha_hi;
+                for (int it = 0; it < 10; ++it) {
+                    double mid = 0.5 * (lo + hi);
+                    if (mean_warp(mid) > target) lo = mid;  // mean too high -> raise alpha
+                    else hi = mid;                          // mean too low  -> lower alpha
+                }
+                alpha[ku] = 0.5 * (lo + hi);
+            }
+        }
+
+        // Apply the warp in whitened space, then re-whiten back to physical space.
+        std::vector<Vec3d> u_warped(n);
+        for (size_t i = 0; i < n; ++i) {
+            detail::EigenVec3 p(cur[i].x, cur[i].y, cur[i].z);
+            detail::EigenVec3 ui = cc.frame.inv_sqrt_cov * (p - cc.frame.mean);
+            double ri = rr[i];
+            if (ri >= cc.r_lo && ri < cc.r_hi && ri >= 1e-12) {
+                int k = std::clamp(static_cast<int>((ri - cc.r_lo) / bin_w), 0, K - 1);
+                auto ku = static_cast<size_t>(k);
+                double start = cc.r_lo + k * bin_w;
+                double t = std::clamp((ri - start) / bin_w, 0.0, 1.0);
+                double r_new = start + std::pow(t, alpha[ku]) * bin_w;
+                ui *= (r_new / ri);
+            }
+            u_warped[i] = {ui.x(), ui.y(), ui.z()};
+        }
+
+        bool force_vtx = (cc.frame.mode == WhiteningMode::VertexFallback);
+        auto lock_res = detail::compute_whitening(u_warped, mesh.triangles, true, force_vtx);
+        if (!lock_res.ok()) return Result<EmbedStats>::failure(lock_res.status);
+        for (size_t i = 0; i < n; ++i) {
+            detail::EigenVec3 uw(u_warped[i].x, u_warped[i].y, u_warped[i].z);
+            detail::EigenVec3 u_locked = lock_res.value.inv_sqrt_cov * (uw - lock_res.value.mean);
+            detail::EigenVec3 pw = cc.frame.mean + cc.frame.sqrt_cov * u_locked;
+            cur[i] = {pw.x(), pw.y(), pw.z()};
+        }
     }
 
-    // Re-whitening lock in the exact same moment mode.
-    bool force_vtx = (cache.frame.mode == WhiteningMode::VertexFallback);
-    auto lock_res = detail::compute_whitening(u_warped, mesh.triangles, true, force_vtx);
-    if (!lock_res.ok()) return Result<EmbedStats>::failure(lock_res.status);
-    for (size_t i = 0; i < n; ++i) {
-        detail::EigenVec3 uw(u_warped[i].x, u_warped[i].y, u_warped[i].z);
-        detail::EigenVec3 u_locked = lock_res.value.inv_sqrt_cov * (uw - lock_res.value.mean);
-        detail::EigenVec3 pw = cache.frame.mean + cache.frame.sqrt_cov * u_locked;
-        out[i] = {pw.x(), pw.y(), pw.z()};
-    }
+    for (size_t i = 0; i < n; ++i) out[i] = cur[i];
 
     auto [rms, max_d] = detail::compute_displacement_metrics(orig_copy, out);
-    return Result<EmbedStats>::success(EmbedStats{cache.frame.mode, rms, max_d, 0});
+    const auto& mode = cache_res.value.frame.mode;
+    return Result<EmbedStats>::success(EmbedStats{mode, rms, max_d, 0});
 }
 
 Result<DetectionScore> detect_radial(MeshView mesh, std::span<const std::byte> key, const RadialConfig& cfg) {
