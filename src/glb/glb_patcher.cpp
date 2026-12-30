@@ -437,21 +437,21 @@ Result<GlbDetectReport> identify_glb_buffer(std::span<const std::byte> glb_bytes
         }
         adr.matches.reserve(registry.size());
         for (const auto& entry : registry) {
-            double total_cos = 0.0;
-            int total_pairs = 0;
+            // Per-pair aggregation across tracks, then one-sample Student's t over
+            // the P independent frequency pairs (avoids the multi-bone lock variance).
+            std::vector<AnimTrackVotes> votes;
+            votes.reserve(tracks.size());
             for (const auto& tr : tracks) {
                 auto sc = score_rotation_track(tr.timestamps, tr.rotations, entry.secret_key, anim_cfg);
-                if (sc.ok()) {
-                    total_cos += sc.value.sum_cos;
-                    total_pairs += sc.value.active_pairs;
-                }
+                if (sc.ok()) votes.push_back(sc.value);
             }
             GlbAnimMatch am;
             am.author_id = std::string(entry.author_id);
-            am.active_pairs = total_pairs;
-            if (total_pairs >= 4) {
-                am.z_score = total_cos / std::sqrt(0.5 * static_cast<double>(total_pairs));
-                am.p_value = 0.5 * std::erfc(am.z_score / std::sqrt(2.0));
+            auto cs = score_animation_clip(votes);
+            if (cs.ok() && cs.value.active_pairs >= 4) {
+                am.active_pairs = cs.value.active_pairs;
+                am.z_score = cs.value.z_equiv;
+                am.p_value = cs.value.p_value;
                 am.matched = (am.p_value < anim_threshold);
             }
             adr.matches.push_back(std::move(am));

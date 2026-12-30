@@ -288,75 +288,118 @@ Result<int> embed_rotation_track(std::span<const double> timestamps, std::span<c
 
     // Owned copy makes aliasing (out == rotations) safe.
     const std::vector<Quatd> q_cont = normalize_continuous(rotations);
-    const std::vector<Vec3d> omega_grid = resample_to_so3(timestamps, q_cont, cfg.resample_frames);
-    const std::vector<Vec3d> spec = dct1d_vec3(omega_grid);
     const auto secrets = derive_anim_secrets(key, cfg.num_pairs, cfg.qim_delta);
 
-    std::vector<Vec3d> dspec(spec.size(), {0.0, 0.0, 0.0});
-    int active_pairs = 0;
-    for (int j = 0; j < cfg.num_pairs; ++j) {
-        const auto k0 = static_cast<size_t>(cfg.k_min + 2 * j);
-        const auto k1 = k0 + 1;
-        const double e0 = vec3_norm2(spec[k0]);
-        const double e1 = vec3_norm2(spec[k1]);
-        if (e0 < 1e-10 || e1 < 1e-10) continue;
-        ++active_pairs;
-        const double y = std::log(e0 / e1);
-        const auto& sec = secrets[static_cast<size_t>(j)];
-        const double t0 = sec.dither + 0.5 * (1.0 + sec.bit) * cfg.qim_delta;
-        const double y_star = t0 + 2.0 * cfg.qim_delta * std::round((y - t0) / (2.0 * cfg.qim_delta));
-        const double delta = std::clamp(y_star - y, -cfg.qim_delta, cfg.qim_delta);
-        const double g0 = std::exp(+0.25 * delta) - 1.0;
-        const double g1 = std::exp(-0.25 * delta) - 1.0;
-        dspec[k0] = {spec[k0].x * g0, spec[k0].y * g0, spec[k0].z * g0};
-        dspec[k1] = {spec[k1].x * g1, spec[k1].y * g1, spec[k1].z * g1};
-    }
-    if (active_pairs == 0) {
-        std::copy(q_cont.begin(), q_cont.end(), out.begin());
-        return Result<int>::success(0);
-    }
+    // Two embedding passes. Pass 1 warps the source toward the QIM lattice;
+    // pass 2 re-measures the residual error on the pass-1 output and applies a
+    // corrective delta. Doing the loop-ramp subtraction and max_rad_delta clamp
+    // on every pass keeps the endpoints exact and the angular bound respected
+    // while recovering the QIM step that a single pass would otherwise clip.
+    constexpr int kEmbedPasses = 2;
 
-    std::vector<Vec3d> d_omega = idct1d_vec3(dspec);
-    // Subtract linear ramp so endpoint poses (t_0 and t_{N-1}) remain exact
-    // for looping clips.
-    const Vec3d d0 = d_omega.front();
-    const Vec3d d1 = d_omega.back();
-    const size_t M = d_omega.size();
-    for (size_t i = 0; i < M; ++i) {
-        double a = static_cast<double>(i) / static_cast<double>(M - 1);
-        d_omega[i].x -= (1.0 - a) * d0.x + a * d1.x;
-        d_omega[i].y -= (1.0 - a) * d0.y + a * d1.y;
-        d_omega[i].z -= (1.0 - a) * d0.z + a * d1.z;
-        double n = std::sqrt(vec3_norm2(d_omega[i]));
-        if (n > cfg.max_rad_delta) {
-            double s = cfg.max_rad_delta / n;
-            d_omega[i] = {d_omega[i].x * s, d_omega[i].y * s, d_omega[i].z * s};
-        }
-    }
-
-    // Reproject onto original timestamps in exact so(3) coordinates relative
-    // to q_cont[0].
-    const double t_start = timestamps.front();
-    const double inv_span = 1.0 / (timestamps.back() - t_start);
+    // Reprojection helper: given a d_omega correction on the M-point so(3) grid,
+    // write the watermarked track onto the original timestamps in exact so(3).
     const Quatd q0 = q_cont.front();
     const Quatd q0_inv = q_conj(q0);
-    Quatd prev_rel{1.0, 0.0, 0.0, 0.0};
-    for (size_t i = 0; i < q_cont.size(); ++i) {
-        double u = std::clamp((timestamps[i] - t_start) * inv_span, 0.0, 1.0) * static_cast<double>(M - 1);
-        auto m0 = std::min(static_cast<size_t>(u), M - 1);
-        auto m1 = std::min(m0 + 1, M - 1);
-        double f = u - static_cast<double>(m0);
-        Vec3d dw{d_omega[m0].x + f * (d_omega[m1].x - d_omega[m0].x),
-                 d_omega[m0].y + f * (d_omega[m1].y - d_omega[m0].y),
-                 d_omega[m0].z + f * (d_omega[m1].z - d_omega[m0].z)};
-        Quatd rel = q_norm(q_mul(q0_inv, q_cont[i]));
-        if (i > 0 && q_dot(rel, prev_rel) < 0.0) rel = {-rel.w, -rel.x, -rel.y, -rel.z};
-        prev_rel = rel;
-        Vec3d w_orig = so3_log(rel);
-        Vec3d w_new{w_orig.x + dw.x, w_orig.y + dw.y, w_orig.z + dw.z};
-        out[i] = q_norm(q_mul(q0, so3_exp(w_new)));
+    const double t_start = timestamps.front();
+    const double inv_span = 1.0 / (timestamps.back() - t_start);
+
+    // Current track to be warped, in so(3) coords relative to q_cont[0].
+    std::vector<Vec3d> cur_omega_grid;
+    {
+        const std::vector<Vec3d> og = resample_to_so3(timestamps, q_cont, cfg.resample_frames);
+        cur_omega_grid = og;
     }
-    return Result<int>::success(active_pairs);
+
+    // Both passes operate entirely on an owned `cur` buffer; `out` is only
+    // written once at the very end. This makes the result fully independent of
+    // whether `out` aliases `rotations` (bit-identical in-place and non-in-place).
+    std::vector<Quatd> cur = q_cont;  // current warped track, so(3) re-based each pass
+
+    int last_active = 0;
+    for (int pass = 0; pass < kEmbedPasses; ++pass) {
+        const std::vector<Vec3d> spec = dct1d_vec3(cur_omega_grid);
+        std::vector<Vec3d> dspec(spec.size(), {0.0, 0.0, 0.0});
+        int active_pairs = 0;
+        for (int j = 0; j < cfg.num_pairs; ++j) {
+            const auto k0 = static_cast<size_t>(cfg.k_min + 2 * j);
+            const auto k1 = k0 + 1;
+            const double e0 = vec3_norm2(spec[k0]);
+            const double e1 = vec3_norm2(spec[k1]);
+            if (e0 < 1e-10 || e1 < 1e-10) continue;
+            ++active_pairs;
+            const double y = std::log(e0 / e1);
+            const auto& sec = secrets[static_cast<size_t>(j)];
+            const double t0 = sec.dither + 0.5 * (1.0 + sec.bit) * cfg.qim_delta;
+            const double y_star = t0 + 2.0 * cfg.qim_delta * std::round((y - t0) / (2.0 * cfg.qim_delta));
+            const double delta = std::clamp(y_star - y, -cfg.qim_delta, cfg.qim_delta);
+            const double g0 = std::exp(+0.25 * delta) - 1.0;
+            const double g1 = std::exp(-0.25 * delta) - 1.0;
+            dspec[k0] = {spec[k0].x * g0, spec[k0].y * g0, spec[k0].z * g0};
+            dspec[k1] = {spec[k1].x * g1, spec[k1].y * g1, spec[k1].z * g1};
+        }
+        last_active = active_pairs;
+        if (active_pairs == 0) {
+            std::copy(cur.begin(), cur.end(), out.begin());
+            return Result<int>::success(0);
+        }
+
+        std::vector<Vec3d> d_omega = idct1d_vec3(dspec);
+        // Subtract linear ramp so endpoint poses (t_0 and t_{N-1}) remain exact
+        // for looping clips.
+        const Vec3d d0 = d_omega.front();
+        const Vec3d d1 = d_omega.back();
+        const size_t M = d_omega.size();
+        for (size_t i = 0; i < M; ++i) {
+            double a = static_cast<double>(i) / static_cast<double>(M - 1);
+            d_omega[i].x -= (1.0 - a) * d0.x + a * d1.x;
+            d_omega[i].y -= (1.0 - a) * d0.y + a * d1.y;
+            d_omega[i].z -= (1.0 - a) * d0.z + a * d1.z;
+        }
+
+        // Reproject the so(3) correction onto the original timestamps, stacking
+        // onto the current (owned) track `cur`. The angular clamp is applied to
+        // the *total* deviation from the source pose q_cont (not the per-pass
+        // correction), so it holds across both passes regardless of how the
+        // corrective deltas accumulate. Base pose is always `cur`, and `out` is
+        // only written at the end, so the result is independent of `out` aliasing.
+        std::vector<Quatd> next(cur.size());
+        Quatd prev_rel{1.0, 0.0, 0.0, 0.0};
+        for (size_t i = 0; i < cur.size(); ++i) {
+            double u = std::clamp((timestamps[i] - t_start) * inv_span, 0.0, 1.0) * static_cast<double>(M - 1);
+            auto m0 = std::min(static_cast<size_t>(u), M - 1);
+            auto m1 = std::min(m0 + 1, M - 1);
+            double f = u - static_cast<double>(m0);
+            Vec3d dw{d_omega[m0].x + f * (d_omega[m1].x - d_omega[m0].x),
+                     d_omega[m0].y + f * (d_omega[m1].y - d_omega[m0].y),
+                     d_omega[m0].z + f * (d_omega[m1].z - d_omega[m0].z)};
+            Quatd rel = q_norm(q_mul(q0_inv, cur[i]));
+            if (i > 0 && q_dot(rel, prev_rel) < 0.0) rel = {-rel.w, -rel.x, -rel.y, -rel.z};
+            prev_rel = rel;
+            Vec3d w_base = so3_log(rel);
+            Vec3d w_new{w_base.x + dw.x, w_base.y + dw.y, w_base.z + dw.z};
+            next[i] = q_norm(q_mul(q0, so3_exp(w_new)));
+
+            // Bound the total angular deviation from the *source* pose q_cont[i]
+            // (the pose the detector compares against) to max_rad_delta, by
+            // rescaling the geodesic offset toward q_cont[i] along the tangent.
+            Quatd rel_src = q_norm(q_mul(q_conj(q_cont[i]), next[i]));
+            Vec3d off = so3_log(rel_src);
+            double on = std::sqrt(vec3_norm2(off));
+            if (on > cfg.max_rad_delta) {
+                double s = cfg.max_rad_delta / on;
+                Quatd capped = q_norm(q_mul(q_cont[i], so3_exp(Vec3d{off.x * s, off.y * s, off.z * s})));
+                next[i] = capped;
+            }
+        }
+        cur.swap(next);
+
+        // Re-measure the warped owned track for the next pass.
+        if (pass + 1 < kEmbedPasses)
+            cur_omega_grid = resample_to_so3(timestamps, cur, cfg.resample_frames);
+    }
+    std::copy(cur.begin(), cur.end(), out.begin());
+    return Result<int>::success(last_active);
 }
 
 Result<AnimTrackVotes> score_rotation_track(std::span<const double> timestamps, std::span<const Quatd> rotations,
@@ -369,6 +412,7 @@ Result<AnimTrackVotes> score_rotation_track(std::span<const double> timestamps, 
     const auto secrets = derive_anim_secrets(key, cfg.num_pairs, cfg.qim_delta);
 
     AnimTrackVotes votes{};
+    votes.cos_by_pair.assign(static_cast<size_t>(cfg.num_pairs), std::nan(""));
     for (int j = 0; j < cfg.num_pairs; ++j) {
         const auto k0 = static_cast<size_t>(cfg.k_min + 2 * j);
         const auto k1 = k0 + 1;
@@ -378,10 +422,67 @@ Result<AnimTrackVotes> score_rotation_track(std::span<const double> timestamps, 
         const double y = std::log(e0 / e1);
         const auto& sec = secrets[static_cast<size_t>(j)];
         const double phase = (std::numbers::pi / cfg.qim_delta) * (y - sec.dither);
-        votes.sum_cos += -sec.bit * std::cos(phase);
+        const double c = -sec.bit * std::cos(phase);
+        votes.sum_cos += c;
+        votes.cos_by_pair[static_cast<size_t>(j)] = c;
         ++votes.active_pairs;
     }
     return Result<AnimTrackVotes>::success(votes);
+}
+
+Result<AnimClipScore> score_animation_clip(std::span<const AnimTrackVotes> per_track_votes) {
+    if (per_track_votes.empty())
+        return Result<AnimClipScore>::failure(Status::InvalidConfig);
+    const size_t P = per_track_votes.front().cos_by_pair.size();
+    std::vector<double> pair_sum(P, 0.0);
+    std::vector<int> pair_count(P, 0);
+    for (const auto& v : per_track_votes) {
+        if (v.cos_by_pair.size() != P) continue;
+        for (size_t j = 0; j < P; ++j) {
+            const double c = v.cos_by_pair[j];
+            if (std::isnan(c)) continue;
+            pair_sum[j] += c;
+            ++pair_count[j];
+        }
+    }
+    std::vector<double> xs;
+    xs.reserve(P);
+    for (size_t j = 0; j < P; ++j)
+        if (pair_count[j] > 0) xs.push_back(pair_sum[j] / static_cast<double>(pair_count[j]));
+
+    AnimClipScore out{};
+    out.active_pairs = static_cast<int>(xs.size());
+    if (xs.size() < 2) {
+        // Single pair (or none): no per-pair variance estimate available.
+        out.df = 0;
+        out.t_stat = 0.0;
+        out.z_equiv = 0.0;
+        return Result<AnimClipScore>::success(out);
+    }
+    const double n = static_cast<double>(xs.size());
+    double mean = 0.0;
+    for (double x : xs) mean += x;
+    mean /= n;
+    double var = 0.0;
+    for (double x : xs) var += (x - mean) * (x - mean);
+    var /= (n - 1.0);
+    const double sd = std::sqrt(var);
+    out.df = static_cast<int>(xs.size()) - 1;
+    if (sd <= 1e-12) {
+        // Degenerate: every pair mean identical. Report a bounded large z so a
+        // perfectly self-consistent watermark still triggers, but avoid inf.
+        out.t_stat = (mean < 0.0) ? -1e6 : 1e6;
+        out.z_equiv = out.t_stat;
+        out.p_value = (mean < 0.0) ? 0.0 : 1.0;
+        return Result<AnimClipScore>::success(out);
+    }
+    // One-sample t over the P independent pair means. A negative mean (votes
+    // for the key) gives a negative t; callers test the lower tail.
+    const double t = mean / (sd / std::sqrt(n));
+    out.t_stat = t;
+    out.z_equiv = t;  // normal-equivalent; under H0 ~ Student(df), std ~ 1
+    out.p_value = detail::student_t_upper_tail(t, out.df);
+    return Result<AnimClipScore>::success(out);
 }
 
 }  // namespace submark

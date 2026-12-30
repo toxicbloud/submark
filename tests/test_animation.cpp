@@ -98,16 +98,19 @@ Track make_mocap_track(int num_frames, double duration_sec, uint64_t seed, bool 
 }
 
 double clip_z_score(const std::vector<Track>& clip, std::string_view key, const AnimConfig& cfg) {
-    double sum_cos = 0.0;
-    int total_pairs = 0;
+    // Aggregate per-pair across bones, then a one-sample Student's t over the P
+    // independent frequency pairs (avoids the B-bone lock variance blow-up).
+    std::vector<submark::AnimTrackVotes> votes;
+    votes.reserve(clip.size());
     for (const auto& tr : clip) {
         auto sc = submark::score_rotation_track(tr.times, tr.rots, as_bytes(key), cfg);
         REQUIRE(sc.ok());
-        sum_cos += sc.value.sum_cos;
-        total_pairs += sc.value.active_pairs;
+        votes.push_back(sc.value);
     }
-    REQUIRE(total_pairs >= 8);
-    return sum_cos / std::sqrt(0.5 * static_cast<double>(total_pairs));
+    auto cs = submark::score_animation_clip(votes);
+    REQUIRE(cs.ok());
+    REQUIRE(cs.value.active_pairs >= 4);
+    return cs.value.z_equiv;
 }
 
 Track resample_track_slerp(const Track& src, int dst_frames) {
