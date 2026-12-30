@@ -1,0 +1,11 @@
+build/
+parsed/
+parsed2/
+parsed3/
+parsed3_dbg/
+context/
+__pycache__/
+*.pyc
+*.egg-info/
+dist/
+.venv/

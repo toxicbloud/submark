@@ -1,0 +1,18 @@
+# clang-format configuration for submark.
+# VS Code's C/C++ extension formats with clang-format and reads this file
+# (C_Cpp.clang_format_style defaults to "file"). The layout mirrors the
+# editor's default C++ look: 4-space indent, 120-column limit, braces
+# attached to the declaration line (VS-variant of the Google style).
+BasedOnStyle: Google
+ColumnLimit: 120
+IndentWidth: 4
+AccessModifierOffset: -4
+PointerAlignment: Left
+DerivePointerAlignment: false
+BreakBeforeBraces: Attach
+AllowShortFunctionsOnASingleLine: All
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortLoopsOnASingleLine: true
+SortIncludes: CaseInsensitive
+IncludeBlocks: Preserve
+ReflowComments: true
