@@ -157,34 +157,33 @@ Result<EigenSystem> compute_low_eigenpairs(const LBO& lbo, int m, int max_iters 
     return Result<EigenSystem>::success(EigenSystem{std::move(weyl), std::move(Phi)});
 }
 
-/// Tukey window on [a, b).
-double tukey_weight(double x, double a, double b, double alpha) {
-    if (x < a || x >= b) return 0.0;
-    const double u = (x - a) / (b - a);
-    const double half_a = 0.5 * alpha;
-    if (alpha <= 0.0) return 1.0;
-    if (u < half_a) return 0.5 * (1.0 - std::cos(2.0 * std::numbers::pi * u / alpha));
-    if (u > 1.0 - half_a) return 0.5 * (1.0 - std::cos(2.0 * std::numbers::pi * (1.0 - u) / alpha));
-    return 1.0;
-}
+/// Contiguous-band layout by mode index (no eigenvalue binning, no Tukey).
+/// Band j covers modes [k_start + 2j, k_start + 2j + 1] of the ordered
+/// eigenbasis; a band whose modes all fall past the available count is left
+/// at zero energy (so it never becomes an "active" pair at detection).
+constexpr int kStartMode = 4;   // skip the lowest few modes (near-rigid)
+constexpr int kModesPerBand = 2;
 
-std::vector<double> compute_band_energies(const EigenSystem& sys, const Eigen::MatrixXd& C, const SpectralConfig& cfg) {
-    const int B = 2 * cfg.num_pairs;
-    std::vector<double> E(B, 0.0);
-    for (int k = 0; k < static_cast<int>(sys.weyl_evals.size()); ++k) {
-        const double lam = sys.weyl_evals[k];
-        if (lam < cfg.lambda_min) continue;
-        const int b = static_cast<int>((lam - cfg.lambda_min) / cfg.band_width);
-        if (b < 0 || b >= B) continue;
-        const double a0 = cfg.lambda_min + b * cfg.band_width;
-        const double w = tukey_weight(lam, a0, a0 + cfg.band_width, cfg.tukey_alpha);
-        if (w > 0.0) E[static_cast<size_t>(b)] += w * C.row(k).squaredNorm();
+/// Band energies from a scalar per-mode coefficient vector c_k = Phi_k' M r.
+/// Each band b (global index in [0, 2*num_pairs)) aggregates the c_k^2 of the
+/// two contiguous modes k = kStartMode + 2b and kStartMode + 2b + 1. A pair j
+/// compares band 2j (even) against band 2j+1 (odd), so E has 2*num_pairs
+/// entries; bands past the available modes stay at zero (never active).
+std::vector<double> compute_band_energies_scalar(const Eigen::VectorXd& c, int num_pairs) {
+    const int B = 2 * num_pairs;
+    std::vector<double> E(static_cast<size_t>(B), 0.0);
+    const int m = static_cast<int>(c.size());
+    for (int k = kStartMode; k < m; ++k) {
+        const int b = (k - kStartMode) / kModesPerBand;
+        if (b >= B) break;
+        E[static_cast<size_t>(b)] += c[k] * c[k];
     }
     return E;
 }
 
-/// Shared prepass: whiten -> LBO -> eigenpairs -> projection -> band energies.
-/// Returns the whitened coordinates U so the embed loop can keep iterating.
+/// Shared prepass: whiten -> scalar radial r = ||U_i||_2 -> LBO -> eigenpairs
+/// -> scalar projection c_k = Phi_k' M r -> contiguous band energies E_b = sum
+/// of c_k^2. Returns the whitened coordinates U so the embed loop can iterate.
 Result<std::pair<SpectralCache, Eigen::MatrixXd>> spectral_prepass(MeshView mesh, const SpectralConfig& cfg) {
     const size_t N = mesh.vertices.size();
     auto wf = compute_whitening(mesh.vertices, mesh.triangles, /*allow_vertex_fallback=*/true);
@@ -199,8 +198,11 @@ Result<std::pair<SpectralCache, Eigen::MatrixXd>> spectral_prepass(MeshView mesh
     auto sys = compute_low_eigenpairs(lbo, cfg.num_modes);
     if (!sys.ok()) return Result<std::pair<SpectralCache, Eigen::MatrixXd>>::failure(sys.status);
 
-    const Eigen::MatrixXd C = sys.value.Phi.transpose() * (lbo.M_diag.asDiagonal() * U);
-    std::vector<double> E = compute_band_energies(sys.value, C, cfg);
+    // Scalar radius per vertex (affine-invariant magnitude of the whitened pos).
+    Eigen::VectorXd r = Eigen::VectorXd::Zero(static_cast<Eigen::Index>(N));
+    if (N > 0) r = U.rowwise().norm();
+    const Eigen::VectorXd c = sys.value.Phi.transpose() * (lbo.M_diag.asDiagonal() * r);
+    std::vector<double> E = compute_band_energies_scalar(c, cfg.num_pairs);
     return Result<std::pair<SpectralCache, Eigen::MatrixXd>>::success(
         {SpectralCache{wf.value, std::move(E)}, std::move(U)});
 }
@@ -271,14 +273,20 @@ Result<EmbedStats> embed_spectral(MeshView mesh, std::span<const std::byte> key,
     std::vector<Vec3d> cur(mesh.vertices.begin(), mesh.vertices.end());  // working copy for re-whitening lock
     int active_pairs = 0;
 
+    // Amortization factor so 3 passes converge instead of overshooting.
+    constexpr double kAmp = 0.75;
+
     for (int pass = 0; pass < cfg.embed_passes; ++pass) {
         LBO lbo = build_cotangent_lbo_fast(U, mesh.triangles);
         auto sys = compute_low_eigenpairs(lbo, cfg.num_modes);
         if (!sys.ok()) return Result<EmbedStats>::failure(sys.status);
 
-        // Spectral projection: C = Phi' M U  (m x 3).
-        const Eigen::MatrixXd C = sys.value.Phi.transpose() * (lbo.M_diag.asDiagonal() * U);
-        const std::vector<double> E = compute_band_energies(sys.value, C, cfg);
+        // Scalar radius per whitened vertex: r_i = ||U_i||_2 (affine-invariant).
+        Eigen::VectorXd r = U.rowwise().norm();
+
+        // Scalar spectral projection: c_k = Phi_k' M r.
+        const Eigen::VectorXd c = sys.value.Phi.transpose() * (lbo.M_diag.asDiagonal() * r);
+        const std::vector<double> E = compute_band_energies_scalar(c, cfg.num_pairs);
 
         // Dithered pairwise QIM on log-energy ratios -> per-band gains.
         std::vector<double> band_gain(static_cast<size_t>(2) * static_cast<size_t>(cfg.num_pairs), 1.0);
@@ -293,21 +301,32 @@ Result<EmbedStats> embed_spectral(MeshView mesh, std::span<const std::byte> key,
             const double k_star = std::round((y - t0) / (2.0 * cfg.qim_delta));
             const double y_target = t0 + 2.0 * cfg.qim_delta * k_star;
             const double delta = std::clamp(y_target - y, -cfg.qim_delta, cfg.qim_delta);
-            band_gain[e] = std::exp(+0.25 * delta);
-            band_gain[e + 1] = std::exp(-0.25 * delta);
+            band_gain[e] = std::exp(+0.25 * kAmp * delta);
+            band_gain[e + 1] = std::exp(-0.25 * kAmp * delta);
             ++active_pairs;
         }
 
-        // Low-frequency reconstruction: Delta_U = Phi * (C_new - C).
-        Eigen::MatrixXd dC = Eigen::MatrixXd::Zero(C.rows(), 3);
-        for (int k = 0; k < static_cast<int>(sys.value.weyl_evals.size()); ++k) {
-            const double lam = sys.value.weyl_evals[k];
-            if (lam < cfg.lambda_min) continue;
-            const int b = static_cast<int>((lam - cfg.lambda_min) / cfg.band_width);
-            if (b < 0 || b >= 2 * cfg.num_pairs) continue;
-            dC.row(k) = (band_gain[static_cast<size_t>(b)] - 1.0) * C.row(k);
+        // Scalar coefficient correction: dc_k = (gain(band k) - 1) * c_k, then
+        // dr = Phi * dc. Move each vertex strictly radially: U'_i = U_i * max
+        // (r_i + dr_i, 1e-3 * r_i) / r_i.
+        Eigen::VectorXd dc = Eigen::VectorXd::Zero(c.size());
+        const int m = static_cast<int>(c.size());
+        const int B = 2 * cfg.num_pairs;
+        for (int k = kStartMode; k < m; ++k) {
+            const int b = (k - kStartMode) / kModesPerBand;  // global band index
+            if (b >= B) break;
+            // band_gain[b] carries the QIM gain for this band's two modes; the
+            // even band of a pair is pushed up (+delta) and the odd band down
+            // (-delta), so log(E[2j]/E[2j+1]) moves toward the target lattice.
+            dc[k] = (band_gain[static_cast<size_t>(b)] - 1.0) * c[k];
         }
-        U.noalias() += sys.value.Phi * dC;
+        Eigen::VectorXd dr = sys.value.Phi * dc;
+
+        for (size_t i = 0; i < N; ++i) {
+            const double ri = r[static_cast<Eigen::Index>(i)];
+            const double nr = std::max(ri + dr[static_cast<Eigen::Index>(i)], 1e-3 * ri);
+            U.row(static_cast<Eigen::Index>(i)) *= (nr / ri);
+        }
 
         // Re-whitening lock to keep mu and Sigma pinned after the L change.
         for (size_t i = 0; i < N; ++i)

@@ -129,7 +129,10 @@ struct SpectralConfig {
 struct HybridConfig {
     RadialConfig radial{};
     SpectralConfig spectral{};
-    bool enable_spectral = true;
+    /// Spectral LBO channel is experimental for v0.1 (opt-in via true).
+    /// It requires a fixed-point LBO solver to be robust across re-whitening
+    /// passes; radial + skeletal animation + GLB patching is the default path.
+    bool enable_spectral = false;
     /// Detection skips the LBO solve if the fast O(V log V) radial channel
     /// already exceeds this z/t threshold.
     double radial_fast_accept_t = 5.0;
