@@ -11,6 +11,7 @@ endfunction()
 
 submark_add_test(test_radial test_radial.cpp)
 submark_add_test(test_animation test_animation.cpp)
+submark_add_test(test_kdf test_kdf.cpp)
 
 if(SUBMARK_BUILD_GLB)
   add_executable(test_glb_patcher test_glb_patcher.cpp)
@@ -19,7 +20,7 @@ if(SUBMARK_BUILD_GLB)
   target_compile_features(test_glb_patcher PRIVATE cxx_std_20)
 endif()
 
-list(APPEND SUBMARK_TEST_NAMES test_radial test_animation)
+list(APPEND SUBMARK_TEST_NAMES test_radial test_animation test_kdf)
 if(SUBMARK_BUILD_GLB)
   list(APPEND SUBMARK_TEST_NAMES test_glb_patcher)
 endif()

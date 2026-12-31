@@ -182,6 +182,7 @@ endif()
 # ---------------------------------------------------------------------------
 add_library(submark_core STATIC
   src/core/hash.cpp
+  src/core/kdf.cpp
   src/core/whitening.cpp
   src/core/radial.cpp
   src/core/spectral.cpp
