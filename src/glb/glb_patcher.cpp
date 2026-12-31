@@ -14,6 +14,8 @@
 #include <cstring>
 #include <fstream>
 #include <limits>
+#include <map>
+#include <numeric>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -23,6 +25,28 @@ namespace submark {
 namespace {
 
 constexpr size_t kNpos = std::numeric_limits<size_t>::max();
+
+// Components smaller than this are never scored as standalone submeshes.
+constexpr size_t kMinComponentVertices = 200;
+
+// Union-Find (disjoint set) with path halving, used to split a welded mesh
+// into connected components (Blender Ctrl+J resistance).
+struct DisjointSets {
+    std::vector<size_t> parent;
+    explicit DisjointSets(size_t n) : parent(n) { std::iota(parent.begin(), parent.end(), size_t{0}); }
+    size_t find(size_t x) noexcept {
+        while (parent[x] != x) {
+            parent[x] = parent[parent[x]];
+            x = parent[x];
+        }
+        return x;
+    }
+    void unite(size_t a, size_t b) {
+        a = find(a);
+        b = find(b);
+        if (a != b) parent[std::max(a, b)] = std::min(a, b);
+    }
+};
 
 struct CgltfGuard {
     cgltf_data* data = nullptr;
@@ -406,13 +430,84 @@ Result<GlbDetectReport> identify_glb_buffer(std::span<const std::byte> glb_bytes
             continue;
         }
         dr.unique_vertices = ext.value.unique_verts.size();
-        auto id = identify_owner(MeshView{ext.value.unique_verts, ext.value.tris}, registry, cfg, family_alpha);
-        if (!id.ok()) {
-            dr.status = id.status;
-        } else {
-            dr.matches = std::move(id.value);
-            dr.status = Status::Ok;
+
+        // Union-Find connected-component decomposition over welded triangles:
+        // a Blender Ctrl+J join fuses several objects into one mesh without
+        // boolean welding, so a watermarked prop must not be scored only as
+        // part of the whole (diluted) mesh. Score the FULL mesh first (essential
+        // for multi-primitive assets watermarked as a block), then every
+        // component that is strictly smaller than the full mesh and has at
+        // least kMinComponentVertices vertices. Each subtest uses
+        // subtest_alpha = family_alpha / M, giving an effective per-(submesh,
+        // key) threshold of family_alpha / (M * registry.size()).
+        DisjointSets dsu(ext.value.unique_verts.size());
+        for (const auto& t : ext.value.tris) {
+            dsu.unite(t[0], t[1]);
+            dsu.unite(t[1], t[2]);
         }
+        std::vector<size_t> comp_count(ext.value.unique_verts.size(), 0);
+        for (size_t i = 0; i < ext.value.unique_verts.size(); ++i) ++comp_count[dsu.find(i)];
+
+        // Deterministic order: vertex count descending, root index ascending.
+        std::vector<std::pair<size_t, size_t>> components;  // (n_vertices, root)
+        for (size_t r = 0; r < comp_count.size(); ++r)
+            if (comp_count[r] > 0) components.emplace_back(comp_count[r], r);
+        std::sort(components.begin(), components.end(), [](const auto& a, const auto& b) {
+            if (a.first != b.first) return a.first > b.first;
+            return a.second < b.second;
+        });
+        std::vector<size_t> kept_roots;
+        for (const auto& [n, root] : components)
+            if (n >= kMinComponentVertices && n < ext.value.unique_verts.size()) kept_roots.push_back(root);
+
+        const size_t evaluated_components = 1 + kept_roots.size();
+        const double subtest_alpha = family_alpha / static_cast<double>(evaluated_components);
+        dr.evaluated_components = evaluated_components;
+
+        std::map<std::string, OwnerMatch> best;
+        bool any_ok = false;
+        Status first_failure = Status::Ok;
+        auto absorb = [&](const Result<std::vector<OwnerMatch>>& r) {
+            if (!r.ok()) {
+                if (first_failure == Status::Ok) first_failure = r.status;
+                return;
+            }
+            any_ok = true;
+            for (const auto& m : r.value) {
+                auto it = best.find(m.author_id);
+                if (it == best.end()) {
+                    best.emplace(m.author_id, m);
+                } else if (m.score.p_value < it->second.score.p_value) {
+                    it->second = m;
+                }
+            }
+        };
+
+        absorb(identify_owner(MeshView{ext.value.unique_verts, ext.value.tris}, registry, cfg, subtest_alpha));
+        for (const size_t root : kept_roots) {
+            std::unordered_map<size_t, size_t> remap;
+            std::vector<Vec3d> verts;
+            verts.reserve(comp_count[root]);
+            for (size_t i = 0; i < ext.value.unique_verts.size(); ++i) {
+                if (dsu.find(i) != root) continue;
+                remap.emplace(i, verts.size());
+                verts.push_back(ext.value.unique_verts[i]);
+            }
+            std::vector<Tri32> tris;
+            for (const auto& t : ext.value.tris) {
+                if (dsu.find(t[0]) != root) continue;
+                tris.push_back({static_cast<uint32_t>(remap[t[0]]), static_cast<uint32_t>(remap[t[1]]),
+                                static_cast<uint32_t>(remap[t[2]])});
+            }
+            absorb(identify_owner(MeshView{verts, tris}, registry, cfg, subtest_alpha));
+        }
+
+        dr.matches.reserve(best.size());
+        for (auto& [author_id, m] : best) dr.matches.push_back(std::move(m));
+        std::sort(dr.matches.begin(), dr.matches.end(),
+                  [](const OwnerMatch& x, const OwnerMatch& y) { return x.score.p_value < y.score.p_value; });
+        // A component match rescues the mesh even when the full mesh fails.
+        dr.status = any_ok ? Status::Ok : first_failure;
         report.meshes.push_back(std::move(dr));
     }
 

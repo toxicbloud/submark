@@ -63,10 +63,21 @@ struct GlbEmbedReport {
 };
 
 /// Per-mesh outcome of a GLB attribution pass.
+///
+/// The pass runs a Union-Find connected-component decomposition over the
+/// welded triangles so Blender Ctrl+J joins (multiple objects fused into one
+/// mesh without boolean welding) cannot hide a watermarked prop. The full
+/// mesh is always scored first; every connected component with at least 200
+/// vertices (strictly smaller than the full mesh) is then scored as its own
+/// submesh. Per-author results keep the smallest p_value across submeshes;
+/// each subtest uses Bonferroni-corrected alpha `family_alpha / M` where
+/// `M = evaluated_components`, so the effective per-(submesh, key) threshold
+/// is `family_alpha / (M * registry.size())`.
 struct GlbMeshDetectReport {
     size_t mesh_index = 0;            ///< Index into the GLB meshes array.
     std::string mesh_name;            ///< GLB mesh name, empty when unnamed.
     size_t unique_vertices = 0;       ///< Welded unique vertex count.
+    size_t evaluated_components = 1;  ///< Submeshes scored: 1 + kept components (1 on the fast path).
     std::vector<OwnerMatch> matches;  ///< Sorted by ascending p_value.
     Status status = Status::Ok;
 };

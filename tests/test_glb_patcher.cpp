@@ -3,6 +3,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <submark/glb_patcher.hpp>
+#include <submark/hybrid.hpp>
 
 #include <algorithm>
 #include <array>
@@ -15,6 +16,7 @@
 #include <locale>
 #include <map>
 #include <numbers>
+#include <numeric>
 #include <random>
 #include <sstream>
 #include <string>
@@ -300,7 +302,142 @@ BuiltGlb build_synthetic_rigged_glb(int subdivisions = 4, int anim_frames = 120)
     return out;
 }
 
+// Builds a single-mesh GLB that simulates a Blender Ctrl+J join: a (optionally
+// watermarked) prop fused with a large unwatermarked decor object into one
+// buffer, with vertex permutation and winding flip applied at export.
+struct CtrlJScene {
+    std::vector<std::byte> glb;
+    std::vector<Vec3d> merged_verts;   ///< Pre-permutation merged vertices (for detect_hybrid).
+    std::vector<Tri32> merged_tris;    ///< Pre-permutation merged triangles.
+};
+
+CtrlJScene build_ctrlj_scene(bool watermark_prop) {
+    auto [prop_v, prop_t] = make_closed_mesh(/*subdivisions=*/3);  // 642 verts
+    if (watermark_prop) {
+        HybridConfig cfg{};
+        cfg.enable_spectral = false;
+        std::vector<Vec3d> wm(prop_v.size());
+        auto res = submark::embed_hybrid(submark::MeshView{prop_v, prop_t}, as_bytes("ctrlj_owner_key"), cfg, wm);
+        REQUIRE(res.ok());
+        prop_v = std::move(wm);
+    }
+    // Affine transform + mirror (x-flip) applied to the prop.
+    for (auto& p : prop_v) p = Vec3d{-1.2 * p.x + 0.3, 0.8 * p.y - 0.2, 1.5 * p.z + 0.1};
+    auto [decor_v, decor_t] = make_closed_mesh(/*subdivisions=*/4);
+    for (auto& p : decor_v) p = Vec3d{3.0 * p.x + 40.0, 3.0 * p.y, 3.0 * p.z};  // large decor far from the prop
+
+    std::vector<Vec3d> verts;
+    std::vector<Tri32> tris;
+    const uint32_t prop_base = static_cast<uint32_t>(verts.size());
+    verts.insert(verts.end(), prop_v.begin(), prop_v.end());
+    for (const auto& t : prop_t)
+        tris.push_back({t[0] + prop_base, t[1] + prop_base, t[2] + prop_base});
+    const uint32_t decor_base = static_cast<uint32_t>(verts.size());
+    verts.insert(verts.end(), decor_v.begin(), decor_v.end());
+    for (const auto& t : decor_t)
+        tris.push_back({t[0] + decor_base, t[1] + decor_base, t[2] + decor_base});
+
+    // Vertex permutation + winding flip at export (Blender join artifacts).
+    // perm[old] = new position; shuffled[new] = verts[old]; remap[old] = new.
+    std::mt19937 rng(0xC771B);  // deterministic shuffle
+    std::vector<uint32_t> perm(verts.size());
+    std::iota(perm.begin(), perm.end(), 0);
+    std::shuffle(perm.begin(), perm.end(), rng);
+    std::vector<Vec3d> shuffled(verts.size());
+    std::vector<uint32_t> remap(verts.size());
+    for (size_t old = 0; old < verts.size(); ++old) {
+        shuffled[static_cast<size_t>(perm[old])] = verts[old];
+        remap[old] = perm[static_cast<size_t>(old)];
+    }
+    // Keep the pre-permutation merged mesh for direct detect_hybrid checks.
+    std::vector<Vec3d> merged_verts = verts;
+    std::vector<Tri32> merged_tris = tris;
+    for (auto& t : tris) {
+        uint32_t a = remap[t[0]], b = remap[t[1]], c = remap[t[2]];
+        t = {a, c, b};  // flipped winding through the permutation
+    }
+
+    std::vector<std::byte> bin;
+    bin.reserve(verts.size() * 12 + tris.size() * 12);
+    for (const auto& p : shuffled) {
+        append_f32_le(bin, static_cast<float>(p.x));
+        append_f32_le(bin, static_cast<float>(p.y));
+        append_f32_le(bin, static_cast<float>(p.z));
+    }
+    for (const auto& t : tris) {
+        append_u32_le(bin, t[0]);
+        append_u32_le(bin, t[1]);
+        append_u32_le(bin, t[2]);
+    }
+    size_t bin_len = bin.size();
+    while ((bin_len % 4) != 0) ++bin_len;  // pack_glb pads to 4 bytes; JSON must match
+    std::string json = R"({"asset":{"version":"2.0"},"buffers":[{"byteLength":)" + std::to_string(bin_len) +
+                       R"(}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":)" +
+                       std::to_string(verts.size() * 12) + R"(},{"buffer":0,"byteOffset":)" +
+                       std::to_string(verts.size() * 12) + R"(,"byteLength":)" + std::to_string(tris.size() * 12) +
+                       R"(}],"accessors":[{"bufferView":0,"byteOffset":0,"componentType":5126,"count":)" +
+                       std::to_string(verts.size()) + R"(,"type":"VEC3"},{"bufferView":1,"byteOffset":0,)" +
+                       R"("componentType":5125,"count":)" + std::to_string(tris.size()) +
+                       R"(,"type":"SCALAR"}],"meshes":[{"name":"CtrlJScene","primitives":[{"attributes":{"POSITION":0},"indices":1,"mode":4}]}],"nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}],"scene":0})";
+    CtrlJScene scene;
+    scene.merged_verts = std::move(merged_verts);
+    scene.merged_tris = std::move(merged_tris);
+    auto [glb, _] = pack_glb(json, std::move(bin));
+    scene.glb = std::move(glb);
+    return scene;
+}
+
 }  // namespace
+
+// Blender Ctrl+J resistance: a watermarked prop joined with a large
+// unwatermarked decor must still be attributed through the Union-Find
+// component decomposition, with Bonferroni-corrected thresholds.
+TEST_CASE("Union-Find Ctrl+J join: full-mesh dilution is rescued by component submeshes", "[glb][ctrlj]") {
+    std::vector<std::string> authors;
+    std::vector<std::string> keys;
+    authors.push_back("owner");
+    keys.push_back("ctrlj_owner_key");
+    for (int i = 0; i < 19; ++i) {
+        authors.push_back("decoy_" + std::to_string(i));
+        keys.push_back("ctrlj_decoy_key_" + std::to_string(i));
+    }
+    std::vector<KeyEntry> registry;
+    for (size_t i = 0; i < authors.size(); ++i) registry.push_back({authors[i], as_bytes(keys[i])});
+    HybridConfig cfg{};
+    cfg.enable_spectral = false;
+    constexpr double family_alpha = 1e-4;
+
+    SECTION("Watermarked prop joined with large decor is still attributed") {
+        CtrlJScene scene = build_ctrlj_scene(/*watermark_prop=*/true);
+        // (a) Blind detection on the merged mesh alone fails: the decor dilutes
+        // the prop signal below the acceptance threshold.
+        auto whole = submark::detect_hybrid(submark::MeshView{scene.merged_verts, scene.merged_tris},
+                                            as_bytes(keys[0]), cfg);
+        REQUIRE(whole.ok());
+        CHECK(whole.value.radial_t < 4.0);
+        CHECK_FALSE(whole.value.p_value < family_alpha / registry.size());
+        // (b) Attribution via Union-Find components succeeds.
+        auto det = submark::identify_glb_buffer(scene.glb, registry, cfg, family_alpha);
+        REQUIRE(det.ok());
+        REQUIRE(det.value.meshes.size() == 1);
+        CHECK(det.value.meshes[0].evaluated_components == 3);  // full mesh + 2 components
+        REQUIRE_FALSE(det.value.meshes[0].matches.empty());
+        CHECK(det.value.meshes[0].matches[0].author_id == "owner");
+        CHECK(det.value.meshes[0].matches[0].matched);
+        CHECK(det.value.meshes[0].matches[0].score.p_value < family_alpha / (3.0 * 20.0));
+        for (size_t i = 1; i < det.value.meshes[0].matches.size(); ++i)
+            CHECK_FALSE(det.value.meshes[0].matches[i].matched);
+    }
+
+    SECTION("Unwatermarked Ctrl+J scene produces zero false positives") {
+        CtrlJScene scene = build_ctrlj_scene(/*watermark_prop=*/false);
+        auto det = submark::identify_glb_buffer(scene.glb, registry, cfg, family_alpha);
+        REQUIRE(det.ok());
+        REQUIRE(det.value.meshes.size() == 1);
+        CHECK(det.value.meshes[0].evaluated_components == 3);
+        for (const auto& m : det.value.meshes[0].matches) CHECK_FALSE(m.matched);
+    }
+}
 
 TEST_CASE("GLB in-place patching preserves JSON chunk, IK bone bytes, and accessor bounds", "[glb]") {
     BuiltGlb built = build_synthetic_rigged_glb(/*subdivisions=*/4, /*anim_frames=*/120);
