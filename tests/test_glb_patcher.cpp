@@ -312,7 +312,7 @@ struct CtrlJScene {
 };
 
 CtrlJScene build_ctrlj_scene(bool watermark_prop) {
-    auto [prop_v, prop_t] = make_closed_mesh(/*subdivisions=*/3);  // 642 verts
+    auto [prop_v, prop_t] = make_closed_mesh(/*subdivisions=*/4);  // 2562 verts
     if (watermark_prop) {
         HybridConfig cfg{};
         cfg.enable_spectral = false;
@@ -377,7 +377,7 @@ CtrlJScene build_ctrlj_scene(bool watermark_prop) {
                        std::to_string(verts.size() * 12) + R"(,"byteLength":)" + std::to_string(tris.size() * 12) +
                        R"(}],"accessors":[{"bufferView":0,"byteOffset":0,"componentType":5126,"count":)" +
                        std::to_string(verts.size()) + R"(,"type":"VEC3"},{"bufferView":1,"byteOffset":0,)" +
-                       R"("componentType":5125,"count":)" + std::to_string(tris.size()) +
+                       R"("componentType":5125,"count":)" + std::to_string(tris.size() * 3) +
                        R"(,"type":"SCALAR"}],"meshes":[{"name":"CtrlJScene","primitives":[{"attributes":{"POSITION":0},"indices":1,"mode":4}]}],"nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}],"scene":0})";
     CtrlJScene scene;
     scene.merged_verts = std::move(merged_verts);
@@ -420,6 +420,7 @@ TEST_CASE("Union-Find Ctrl+J join: full-mesh dilution is rescued by component su
         auto det = submark::identify_glb_buffer(scene.glb, registry, cfg, family_alpha);
         REQUIRE(det.ok());
         REQUIRE(det.value.meshes.size() == 1);
+        CHECK(det.value.meshes[0].unique_vertices == 5124);  // 2562 prop + 2562 decor, no welding across
         CHECK(det.value.meshes[0].evaluated_components == 3);  // full mesh + 2 components
         REQUIRE_FALSE(det.value.meshes[0].matches.empty());
         CHECK(det.value.meshes[0].matches[0].author_id == "owner");
@@ -434,6 +435,7 @@ TEST_CASE("Union-Find Ctrl+J join: full-mesh dilution is rescued by component su
         auto det = submark::identify_glb_buffer(scene.glb, registry, cfg, family_alpha);
         REQUIRE(det.ok());
         REQUIRE(det.value.meshes.size() == 1);
+        CHECK(det.value.meshes[0].unique_vertices == 5124);
         CHECK(det.value.meshes[0].evaluated_components == 3);
         for (const auto& m : det.value.meshes[0].matches) CHECK_FALSE(m.matched);
     }
