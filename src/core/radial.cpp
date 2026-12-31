@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <numeric>
 #include <submark/hybrid.hpp>
 
@@ -176,13 +177,17 @@ Result<EmbedStats> embed_radial(MeshView mesh, std::span<const std::byte> key, c
     if (out.size() != mesh.vertices.size()) return Result<EmbedStats>::failure(Status::BufferSizeMismatch);
     if (key.empty()) return Result<EmbedStats>::failure(Status::InvalidConfig);
 
-    // Informed Embedding (Cho et al.): instead of a single fixed gamma, solve a
-    // per-bin warp exponent alpha_k (bisection) that drives the area-weighted
-    // bin mean toward the QIM target 0.5 + bit_k * delta_target, then re-run a
-    // second pass against the re-whitened geometry to absorb the few vertices
-    // that crossed a bin boundary. This cancels the host-shape interference that
-    // caps a fixed-gamma t around 4 on low-poly meshes.
-    constexpr double kGammaMax = 0.28;    // |alpha-1| bounded to [1-gMax, 1/(1-gMax)]
+    // Informed Embedding (Cho et al.): each bin's area-weighted mean t is driven
+    // toward the QIM target 0.5 + bit_k * delta_target by a C1-smooth closed-form
+    // warp along the radial coordinate,
+    //     t' = t + beta_k * sin^2(pi * t).
+    // sin^2(pi t) and its derivative vanish at both bin edges, so the warp is C1
+    // across bin boundaries. The weighted post-warp bin mean equals
+    // t_bar + beta_k * s_bar exactly, hence beta_k is obtained in closed form
+    // (no bisection). A second pass on the re-whitened geometry absorbs the few
+    // vertices that moved across a bin boundary. This cancels the host-shape
+    // interference that caps a fixed-gamma t around 4 on low-poly meshes.
+    constexpr double kBetaMax = 0.28;     // |beta| bound on the C1 warp shape
     constexpr double kDeltaTarget = 0.07; // per-bit target offset from 0.5
     constexpr int kPasses = 2;
 
@@ -192,10 +197,6 @@ Result<EmbedStats> embed_radial(MeshView mesh, std::span<const std::byte> key, c
     const size_t n = mesh.vertices.size();
     std::vector<Vec3d> orig_copy(mesh.vertices.begin(), mesh.vertices.end());
     auto bits = detail::derive_balanced_signs(key, cfg.num_bins);
-
-    // alpha_lo/alpha_hi bracket for the per-bin exponent.
-    const double alpha_lo = 1.0 - kGammaMax;
-    const double alpha_hi = 1.0 / (1.0 - kGammaMax);
 
     // Current working geometry in physical space; each pass re-whitens from it.
     std::vector<Vec3d> cur = orig_copy;
@@ -228,38 +229,24 @@ Result<EmbedStats> embed_radial(MeshView mesh, std::span<const std::byte> key, c
             }
         }
 
-        // Solve each bin's alpha_k by bisection so the weighted post-warp mean
-        // equals the target. mean_warp(alpha) = sum(w*t^alpha)/sum(w) is monotone
-        // in alpha, so 8 bisection steps are plenty.
-        std::vector<double> alpha(static_cast<size_t>(K), 1.0);
+        // Closed-form per-bin coefficient. After the C1 warp the weighted bin
+        // mean is exactly t_bar + beta_k * s_bar (linear in beta), so
+        // beta_k = (target - t_bar) / s_bar hits the QIM target in one division.
+        std::vector<double> beta(static_cast<size_t>(K), 0.0);
         for (int k = 0; k < K; ++k) {
             auto ku = static_cast<size_t>(k);
             if (bin_wsum[ku] <= 1e-12 || bin_members[ku].empty()) continue;
-            const double target = 0.5 + bits[ku] * kDeltaTarget;
-            auto mean_warp = [&](double a) {
-                double num = 0.0;
-                for (size_t idx : bin_members[ku]) num += cc.weights[idx] * std::pow(tt[idx], a);
-                return num / bin_wsum[ku];
-            };
-            // For t in (0,1), mean_warp(a) = sum(w*t^a)/sum(w) is strictly
-            // DECREASING in a: mean_warp(alpha_lo) is the max, mean_warp(alpha_hi)
-            // the min. Bisect to hit the target, invariant mean_warp(lo)>target>
-            // mean_warp(hi).
-            const double f_max = mean_warp(alpha_lo);
-            const double f_min = mean_warp(alpha_hi);
-            if (target >= f_max) {
-                alpha[ku] = alpha_lo;
-            } else if (target <= f_min) {
-                alpha[ku] = alpha_hi;
-            } else {
-                double lo = alpha_lo, hi = alpha_hi;
-                for (int it = 0; it < 10; ++it) {
-                    double mid = 0.5 * (lo + hi);
-                    if (mean_warp(mid) > target) lo = mid;  // mean too high -> raise alpha
-                    else hi = mid;                          // mean too low  -> lower alpha
-                }
-                alpha[ku] = 0.5 * (lo + hi);
+            double t_bar = 0.0, s_bar = 0.0;
+            for (size_t idx : bin_members[ku]) {
+                const double s = std::sin(std::numbers::pi_v<double> * tt[idx]);
+                t_bar += cc.weights[idx] * tt[idx];
+                s_bar += cc.weights[idx] * s * s;
             }
+            t_bar /= bin_wsum[ku];
+            s_bar /= bin_wsum[ku];
+            if (s_bar <= 1e-12) continue;  // degenerate bin shape; leave untouched
+            const double target = 0.5 + bits[ku] * kDeltaTarget;
+            beta[ku] = std::clamp((target - t_bar) / s_bar, -kBetaMax, kBetaMax);
         }
 
         // Apply the warp in whitened space, then re-whiten back to physical space.
@@ -273,7 +260,11 @@ Result<EmbedStats> embed_radial(MeshView mesh, std::span<const std::byte> key, c
                 auto ku = static_cast<size_t>(k);
                 double start = cc.r_lo + k * bin_w;
                 double t = std::clamp((ri - start) / bin_w, 0.0, 1.0);
-                double r_new = start + std::pow(t, alpha[ku]) * bin_w;
+                const double s = std::sin(std::numbers::pi_v<double> * t);
+                // C1 warp; the clamp only engages near bin edges and keeps the
+                // vertex inside its bin so bin membership stays stable.
+                double t_new = std::clamp(t + beta[ku] * s * s, 0.0, 1.0);
+                double r_new = start + t_new * bin_w;
                 ui *= (r_new / ri);
             }
             u_warped[i] = {ui.x(), ui.y(), ui.z()};
