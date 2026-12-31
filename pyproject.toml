@@ -1,0 +1,61 @@
+[build-system]
+requires = ["scikit-build-core>=0.10", "nanobind>=2.0"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "pysubmark"
+version = "0.1.0"
+description = "Blind, key-driven statistical watermarking for 3D meshes and animations (.glb)"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY_LICENSES.md"]
+authors = [{ name = "Antonin R. Rousseau" }]
+requires-python = ">=3.9"
+keywords = ["watermarking", "3d", "mesh", "gltf", "drm", "traitor-tracing"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: C++",
+    "Topic :: Security",
+]
+
+[project.urls]
+Homepage = "https://github.com/toxicbloud/submark"
+Repository = "https://github.com/toxicbloud/submark"
+Issues = "https://github.com/toxicbloud/submark/issues"
+
+[tool.scikit-build]
+cmake.build-type = "Release"
+cmake.define.SUBMARK_BUILD_PYTHON = "ON"
+cmake.define.SUBMARK_BUILD_TESTS = "OFF"
+cmake.define.SUBMARK_BUILD_CLI = "OFF"
+cmake.define.SUBMARK_BUILD_BENCH = "OFF"
+cmake.define.SUBMARK_BUILD_DOCS = "OFF"
+# Pure-Python package (incl. _submark.pyi, py.typed) is copied from source;
+# the compiled `_submark` extension is installed by CMake into submark/.
+wheel.packages = ["python/submark"]
+# sdist: ship sources + CMake + docs; exclude build artifacts and reference PDF dumps.
+sdist.exclude = [
+    "build/**",
+    ".git/**",
+    "parsed/**",
+    "parsed2/**",
+    "parsed3/**",
+    "parsed3_dbg/**",
+    "context/**",
+    "__pycache__/**",
+    "*.pdf",
+]
+
+[tool.cibuildwheel]
+build = "cp39-*"
+skip = ["pp-*", "*_i686", "*-musllinux_i686"]
+build-verbosity = 1
+test-command = "python -c \"import submark; print(submark.k_asset_key_bytes)\""
+
+[tool.cibuildwheel.linux]
+manylinux = "manylinux2014"
+
+[tool.cibuildwheel.macos]
+archs = ["x86_64", "arm64"]

@@ -9,6 +9,7 @@
 #include <nanobind/stl/vector.h>
 
 #include <submark/hybrid.hpp>
+#include <submark/kdf.hpp>
 #ifdef SUBMARK_HAS_GLB
 #include <submark/animation.hpp>
 #include <submark/glb_patcher.hpp>
@@ -72,7 +73,7 @@ VertsOut vec_to_numpy(std::vector<Vec3d>&& vec) {
 
 }  // namespace
 
-NB_MODULE(_pysubmark, m) {
+NB_MODULE(_submark, m) {
     m.doc() = "Blind affine-invariant 3D mesh watermarking (volumetric Mahalanobis + LBO spectral).";
 
     nb::enum_<Status>(m, "Status")
@@ -134,6 +135,19 @@ NB_MODULE(_pysubmark, m) {
         .def_ro("author_id", &OwnerMatch::author_id)
         .def_ro("score", &OwnerMatch::score)
         .def_ro("matched", &OwnerMatch::matched);
+
+    // --- Per-asset key derivation (traitor tracing) ---
+    m.def(
+        "derive_asset_key",
+        [](nb::bytes master_key, const std::string& asset_id) {
+            auto master = to_key_span(master_key);
+            if (master.empty()) throw nb::value_error("master_key must not be empty");
+            auto derived = derive_asset_key(master, asset_id);
+            return nb::bytes(reinterpret_cast<const char*>(derived.data()), derived.size());
+        },
+        nb::arg("master_key"), nb::arg("asset_id"));
+
+    m.attr("k_asset_key_bytes") = static_cast<size_t>(kAssetKeyBytes);
 
     // --- Core numpy functions ---
     m.def(
@@ -258,6 +272,7 @@ NB_MODULE(_pysubmark, m) {
         .def_ro("mesh_index", &GlbMeshDetectReport::mesh_index)
         .def_ro("mesh_name", &GlbMeshDetectReport::mesh_name)
         .def_ro("unique_vertices", &GlbMeshDetectReport::unique_vertices)
+        .def_ro("evaluated_components", &GlbMeshDetectReport::evaluated_components)
         .def_ro("matches", &GlbMeshDetectReport::matches)
         .def_ro("status", &GlbMeshDetectReport::status);
 
@@ -278,6 +293,38 @@ NB_MODULE(_pysubmark, m) {
     nb::class_<GlbDetectReport>(m, "GlbDetectReport")
         .def_ro("meshes", &GlbDetectReport::meshes)
         .def_ro("animations", &GlbDetectReport::animations);
+
+    m.def(
+        "embed_glb_buffer",
+        [](nb::bytearray glb, nb::bytes key, const GlbPatchOptions& opts) {
+            auto kspan = to_key_span(key);
+            std::span<std::byte> buf(reinterpret_cast<std::byte*>(glb.data()), glb.size());
+            Result<GlbEmbedReport> res;
+            {
+                nb::gil_scoped_release release;
+                res = embed_glb_buffer(buf, kspan, opts);
+            }
+            throw_on_error(res.status);
+            return res.value;
+        },
+        nb::arg("glb_bytes"), nb::arg("key"), nb::arg("options") = GlbPatchOptions{});
+
+    m.def(
+        "identify_glb_buffer",
+        [](nb::bytes glb, const std::vector<std::pair<std::string, nb::bytes>>& registry_py,
+           const HybridConfig& cfg, double family_alpha, const AnimConfig& anim_cfg) {
+            auto registry = to_registry(registry_py);
+            std::span<const std::byte> buf(reinterpret_cast<const std::byte*>(glb.c_str()), glb.size());
+            Result<GlbDetectReport> res;
+            {
+                nb::gil_scoped_release release;
+                res = identify_glb_buffer(buf, registry, cfg, family_alpha, anim_cfg);
+            }
+            throw_on_error(res.status);
+            return res.value;
+        },
+        nb::arg("glb_bytes"), nb::arg("registry"), nb::arg("config") = HybridConfig{}, nb::arg("family_alpha") = 1e-4,
+        nb::arg("anim_config") = AnimConfig{});
 
     m.def(
         "embed_glb_file",

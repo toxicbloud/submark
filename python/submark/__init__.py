@@ -4,7 +4,7 @@ Blind affine-invariant 3D mesh watermarking (volumetric Mahalanobis +
 LBO spectral), with GLB patching and owner attribution.
 """
 
-from ._pysubmark import (  # noqa: F401
+from ._submark import (  # noqa: F401
     AnimConfig,
     DetectionScore,
     EmbedStats,
@@ -22,12 +22,17 @@ from ._pysubmark import (  # noqa: F401
     SpectralConfig,
     Status,
     WhiteningMode,
+    derive_asset_key,
     detect_hybrid,
     detect_radial,
     embed_hybrid,
     embed_radial,
+    embed_glb_buffer,
+    embed_glb_file,
+    identify_glb_buffer,
     identify_glb_file,
     identify_owner,
+    k_asset_key_bytes,
 )
 
 __all__ = [
@@ -48,10 +53,15 @@ __all__ = [
     "SpectralConfig",
     "Status",
     "WhiteningMode",
+    "derive_asset_key",
     "detect_hybrid",
     "detect_radial",
     "embed_hybrid",
     "embed_radial",
+    "embed_glb_buffer",
+    "embed_glb_file",
+    "identify_glb_buffer",
     "identify_glb_file",
     "identify_owner",
+    "k_asset_key_bytes",
 ]

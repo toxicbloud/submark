@@ -52,7 +52,7 @@ For full theorems, proofs, and statistical derivations, see **[docs/MATHEMATICS.
   <img src="docs/assets/survival_curves.png" alt="Attack survival curves and H0 Student-t calibration" width="100%" />
 </p>
 
-*(Reproduce both figures on any `.glb` model with `python benchmarks/plot_bench.py path/to/model.glb`.)*
+*(Figures are generated from the attack-benchmark CSV tables with `python benchmarks/plot_bench.py` — see `--help`.)*
 
 ---
 
@@ -159,11 +159,15 @@ submark identify suspect.glb --registry studio_keys.txt --alpha 1e-4
 
 | Transformation / Attack | Status | Notes |
 | :--- | :---: | :--- |
-| Translation, rotation, uniform & anisotropic scale | **Exact** | Volumetric affine whitening (Theorem 1) |
-| Shear & mirror reflections ($\det A < 0$) | **Exact** | Sign cancels between numerator and $\operatorname{Vol}(\Omega)$ |
-| Vertex/face permutation & global winding flip | **Exact** | Order-independent moments & winding cancellation |
-| Coordinate quantization (16 → 9 bits) | **Robust** | Verified in `benchmarks/plot_bench.py` |
-| Asymmetric / uniform 1-to-4 subdivision | **Robust** | Area-weighted whitened shell statistics |
+| Translation | **Exact** | Volumetric whitening invariant; verified $t=+70.18$ on DamagedHelmet |
+| Uniform scale | **Exact** | Invariant; verified $t=+70.18$ on DamagedHelmet |
+| Anisotropic scale + shear | **Strong** | Verified $t=+70.18$ on DamagedHelmet (volumetric moments robust) |
+| Vertex permutation + mirror/winding flip | **Known v0.1 limitation** | $\operatorname{verts}[0]$ reference point & non-watertight volumetric fallback; see Known Limitations |
+| Full 1-to-4 subdivision | **Known v0.1 limitation** | Topology change breaks volumetric shell statistics |
+| Coordinate quantization (16 → 10 bits) | **Robust** | 100% TPR at $\alpha=10^{-4}$ (50 keys, DamagedHelmet) |
+| Coordinate quantization (8 bits) | **Partial** | 30% TPR; below acceptable threshold for production |
+| Gaussian noise ($\sigma = 0.05\%\,D$) | **Partial** | 78% TPR; degrades at $\sigma = 0.10\%\,D$ (20% TPR) |
+| Half-mesh 1-to-4 subdivision | **Partial** | 72% TPR; full subdivision not robust in v0.1 |
 | Scene hierarchy nesting (glTF multi-node) | **Exact** | Each mesh primitive evaluated independently |
 | Blender `Ctrl+J` / static mesh join | **Robust** | Union-Find component splitting + Bonferroni FWER |
 | Animation rest-pose rotation, sign flips, 60 → 24 fps | **Robust** | Bi-invariant $\mathfrak{so}(3)$ DCT-II energy ratios |
@@ -175,6 +179,8 @@ submark identify suspect.glb --registry studio_keys.txt --alpha 1e-4
 
 ## Known Limitations & Security Notes
 
+* **Vertex permutation & mirror/winding flip (v0.1.0):** The volumetric whitening path uses `verts[0]` as the reference point for tetrahedra integration, making the statistic sensitive to vertex reordering and winding flips. For watertight meshes this is a known limitation; open meshes (e.g., DamagedHelmet with 1820 boundary edges) use the volumetric path despite non-manifold topology, leading to $t \approx 0.94$ under permutation+mirror attacks. A recentering fix (centroid-based reference) is planned for v0.2.
+* **Full 1-to-4 subdivision (v0.1.0):** Subdividing all triangles changes the mesh topology and breaks the volumetric shell statistics ($t \approx 0.28$). Half-mesh subdivision retains partial survival (72% TPR) because unsplit triangles preserve the original volumetric moments. Full-subdivision robustness is planned via area-weighted whitened shell statistics in v0.2.
 * **Spectral LBO Channel (Experimental Opt-In):** `HybridConfig.enable_spectral` defaults to `False` in v0.1.0. While the cotangent LBO + `Spectra` channel is compiled and available via opt-in (`enable_spectral=True` / `--spectral`), smooth quasi-spherical meshes exhibit eigenvalue crossings under blind recomputation. A fixed-point / detector-as-oracle solver is planned for v0.2.
 * **Symmetric Secret Keys by Design:** `submark` intentionally does not ship public-key detection. Exposing a local blind detector to an adversary enables iterative *sensitivity/oracle attacks* that walk to the decision boundary and erase the mark with negligible distortion. Keep master/asset keys private (or behind a rate-limited server endpoint).
 * **Open Shells:** Volumetric whitening requires a closed manifold solid; open surfaces automatically fall back to area-weighted surface moments (exact for similarity transforms, approximate for strong anisotropic shear).

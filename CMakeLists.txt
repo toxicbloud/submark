@@ -58,15 +58,53 @@ if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CPM.cmake")
 endif()
 include(cmake/CPM.cmake)
 
-# Eigen lives on GitLab (libeigen/eigen); the gh: mirror is not the upstream.
+# Eigen is 100% header-only (templates + expression templates, no binary to
+# compile or link): the target Eigen3::Eigen is an INTERFACE target that only
+# carries include paths. DOWNLOAD_ONLY skips configuring Eigen's own CMake
+# project, whose blas/lapack/test subprojects call check_language(Fortran);
+# on MSVC that triggers a Fortran compiler probe and Windows popups asking
+# how to open the generated *.vfproj files. The binary output is identical.
 CPMAddPackage(
   NAME Eigen3
   GITLAB_REPOSITORY libeigen/eigen
   GIT_TAG 3.4.0
-  OPTIONS
-    "EIGEN_BUILD_DOC OFF"
-    "BUILD_TESTING OFF"
-    "EIGEN_BUILD_PKGCONFIG OFF")
+  DOWNLOAD_ONLY YES)
+
+# CPM DOWNLOAD_ONLY populates ${Eigen3_SOURCE_DIR} but defines no target; declare
+# the interface target here. `Eigen3::Eigen` carries the `::` namespace, which
+# CMake reserves for targets of the consuming project, so declare a plain target
+# and alias it (same pattern as Spectra::Spectra below).
+add_library(eigen3_iface INTERFACE)
+target_include_directories(eigen3_iface
+  SYSTEM INTERFACE
+    $<BUILD_INTERFACE:${Eigen3_SOURCE_DIR}>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
+if(NOT TARGET Eigen3::Eigen)
+  add_library(Eigen3::Eigen ALIAS eigen3_iface)
+endif()
+set(eigen3_iface_SOURCE_DIR "${Eigen3_SOURCE_DIR}" CACHE INTERNAL "Eigen include dir for generated config")
+
+# Spectra's install(EXPORT ...) requires every transitive target to belong to an
+# export set, so register the interface target in a minimal "Eigen3" export set
+# (headers-only, no binaries).
+install(TARGETS eigen3_iface EXPORT Eigen3Targets)
+install(EXPORT Eigen3Targets NAMESPACE Eigen3:: DESTINATION lib/cmake/Eigen3)
+
+# Spectra's CMakeLists does find_package(Eigen3 NO_MODULE REQUIRED), which only
+# succeeds against a configured Eigen3 package. Provide a minimal headers-only
+# package config (no binary, no Fortran probe) so Spectra configures cleanly
+# without ever configuring Eigen's own CMake project.
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/Eigen3Config.cmake"
+  "# submark-generated: header-only Eigen3 package (DOWNLOAD_ONLY path)\n"
+  "if(NOT TARGET Eigen3::Eigen)\n"
+  "  add_library(eigen3_iface INTERFACE)\n"
+  "  target_include_directories(eigen3_iface SYSTEM INTERFACE \"${eigen3_iface_SOURCE_DIR}\")\n"
+  "  add_library(Eigen3::Eigen ALIAS eigen3_iface)\n"
+  "endif()\n"
+  "set(Eigen3_VERSION 3.4.0)\n")
+
+# Point find_package(Eigen3 NO_MODULE) at the generated config (Spectra needs it).
+set(Eigen3_DIR "${CMAKE_CURRENT_BINARY_DIR}")
 
 # Spectra (yixuan/spectra) is an INTERFACE target that already links Eigen3::Eigen,
 # so it must come after Eigen is available.
@@ -146,24 +184,6 @@ if(SUBMARK_BUILD_ASSIMP)
       "ASSIMP_BUILD_ZLIB ON")
 endif()
 
-if(SUBMARK_BUILD_PYTHON)
-  # pip-first: prefer an installed nanobind, fall back to CPM.
-  find_package(Python 3.9 COMPONENTS Interpreter Development.Module)
-  execute_process(
-    COMMAND "${Python_EXECUTABLE}" -m nanobind --cmake_dir
-    OUTPUT_VARIABLE NANOBIND_DIR OUTPUT_STRIP_TRAILING_WHITESPACE
-    ERROR_QUIET RESULT_VARIABLE _nb_ret)
-  if(_nb_ret EQUAL 0 AND EXISTS "${NANOBIND_DIR}/nanobindConfig.cmake")
-    find_package(nanobind CONFIG REQUIRED HINTS "${NANOBIND_DIR}")
-  else()
-    CPMAddPackage(
-      NAME nanobind
-      GITHUB_REPOSITORY wjakob/nanobind
-      GIT_TAG v2.15.0
-      OPTIONS "NANOBIND_INSTALL OFF")
-  endif()
-endif()
-
 if(SUBMARK_BUILD_TESTS)
   CPMAddPackage(
     NAME Catch2
@@ -205,6 +225,10 @@ if(OpenMP_CXX_FOUND)
 endif()
 
 target_compile_features(submark_core PUBLIC cxx_std_20)
+
+# Eigen is MPL-2.0 (compatible with the project's MIT license); opt in
+# explicitly so the license audit trail is unambiguous.
+target_compile_definitions(submark_core PRIVATE EIGEN_MPL2_ONLY)
 
 # ---------------------------------------------------------------------------
 if(SUBMARK_BUILD_GLB)
@@ -274,16 +298,9 @@ if(SUBMARK_BUILD_BENCH)
 endif()
 
 if(SUBMARK_BUILD_PYTHON)
-  nanobind_add_module(pysubmark bindings/python/module.cpp)
-  target_link_libraries(pysubmark PRIVATE submark::core)
-  if(SUBMARK_BUILD_GLB)
-    target_link_libraries(pysubmark PRIVATE submark::glb)
-    target_compile_definitions(pysubmark PRIVATE SUBMARK_HAS_GLB=1)
-  endif()
-  # Extension is _pysubmark.* inside python/submark so `import submark` works.
-  set_target_properties(pysubmark PROPERTIES
-    OUTPUT_NAME _pysubmark
-    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/python/submark")
+  # pysubmark wheel: nanobind module `_submark` + hand-written `_submark.pyi`
+  # stub (see bindings/python/CMakeLists.txt and python/submark/).
+  add_subdirectory(bindings/python)
 endif()
 
 if(SUBMARK_BUILD_TESTS)
