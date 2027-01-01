@@ -4,6 +4,8 @@ Blind affine-invariant 3D mesh watermarking (volumetric Mahalanobis +
 LBO spectral), with GLB patching and owner attribution.
 """
 
+from pathlib import Path
+
 from ._submark import (  # noqa: F401
     AnimConfig,
     DetectionScore,
@@ -35,6 +37,18 @@ from ._submark import (  # noqa: F401
     k_asset_key_bytes,
 )
 
+_ASSETS_DIR = Path(__file__).parent / "assets"
+
+
+def fox_glb_path() -> Path:
+    """Path to the bundled fox.glb test asset (1998 verts, non-watertight).
+
+    The model is by @furwaz (https://github.com/FurWaz) and is bundled
+    solely for testing — see assets/NOTICE.md for usage terms.
+    """
+    return _ASSETS_DIR / "fox.glb"
+
+
 __all__ = [
     "AnimConfig",
     "DetectionScore",
@@ -64,4 +78,5 @@ __all__ = [
     "identify_glb_file",
     "identify_owner",
     "k_asset_key_bytes",
+    "fox_glb_path",
 ]

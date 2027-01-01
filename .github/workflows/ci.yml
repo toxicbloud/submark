@@ -46,7 +46,6 @@ jobs:
 
   build-wheels:
     name: Build wheels (${{ matrix.os }})
-    needs: build-sdist
     strategy:
       fail-fast: false
       matrix:
@@ -65,7 +64,7 @@ jobs:
   publish-pypi:
     name: Publish to PyPI (Trusted Publishers OIDC)
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build-sdist, build-wheels]
+    needs: [cpp-tests, build-sdist, build-wheels]
     runs-on: ubuntu-latest
     environment:
       name: pypi
