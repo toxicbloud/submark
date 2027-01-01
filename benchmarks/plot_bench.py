@@ -270,8 +270,7 @@ def fidelity_figure(glb_path: Path, out: Path, azim: float, elev: float) -> dict
     bbox_diag = float(np.linalg.norm(vo.max(0) - vo.min(0)))
     disp = np.linalg.norm(vw - vo, axis=1) / bbox_diag * 100.0
 
-    # View the helmet face/visor: azimuth ~0 (front), elevation ~10 (slight downward tilt)
-    azim, elev = 0.0, 10.0
+    # Honor the CLI --azim/--elev arguments (helmet face/visor: azimuth 180)
 
     fig, axes = plt.subplots(1, 3, figsize=(15, 5))
     render_3d(axes[0], vo, fo, azim, elev, base_color=(0.45, 0.55, 0.70))
