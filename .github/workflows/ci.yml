@@ -86,9 +86,6 @@ jobs:
       - uses: pypa/cibuildwheel@v2.22
         env:
           CIBUILDWHEEL: "1"
-          # 32-bit Windows wheels have no numpy wheel -> pip would compile numpy
-          # from source during the wheel-test step and fail. Skip win32.
-          CIBW_SKIP: cp*-win32
       - uses: actions/upload-artifact@v4
         with:
           name: dist-wheels-${{ matrix.os }}
