@@ -33,6 +33,7 @@ classifiers = [
 Homepage = "https://github.com/toxicbloud/submark"
 Repository = "https://github.com/toxicbloud/submark"
 Documentation = "https://github.com/toxicbloud/submark/blob/main/docs/MATHEMATICS.md"
+Changelog = "https://github.com/toxicbloud/submark/blob/main/CHANGELOG.md"
 Issues = "https://github.com/toxicbloud/submark/issues"
 
 [tool.scikit-build]
