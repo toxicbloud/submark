@@ -16,7 +16,7 @@ This document provides the complete mathematical specification, invariance proof
 3. [Channel 1: $C^1$-Smooth Radial Informed Watermarking](#3-channel-1-c1-smooth-radial-informed-watermarking)
 4. [Channel 2: Skeletal Animation Watermarking on $SO(3)$](#4-channel-2-skeletal-animation-watermarking-on-so3)
 5. [Multi-Hypothesis Testing, Fisher Combination & `Ctrl+J` Component Splitting](#5-multi-hypothesis-testing-fisher-combination--ctrlj-component-splitting)
-6. [Experimental & Roadmap Channels (Spectral LBO & Local Geodesic Patches)](#6-experimental--roadmap-channels-spectral-lbo--local-geodesic-patches)
+6. [Experimental & Roadmap Channels (Spectral LBO & Local Geodesic Patches)](#6-experimental--roadmap-channels)
 7. [Security Analysis & Threat Model](#7-security-analysis--threat-model)
 
 ---
@@ -30,12 +30,12 @@ Let a triangle mesh be $\mathcal{M} = (V, F)$ with vertex positions $V = \{v_i\}
 To prevent multi-asset collusion and copy/framing attacks across a studio catalog, each asset $a$ receives an independent 256-bit key derived from a studio master secret $K_{\text{master}}$ via length-prefixed, domain-separated `BLAKE2b-256`:
 
 $$
-K_a = \operatorname{BLAKE2b}_{256}\!\Big(\texttt{"submark:kdf:v1:"} \;\|\; \operatorname{le64}(|K_{\text{master}}|) \;\|\; K_{\text{master}} \;\|\; \operatorname{le64}(|a|) \;\|\; a\Big)
+K_a = \mathrm{BLAKE2b}_{256}\!\Big(\texttt{"submark:kdf:v1:"} \;\|\; \mathrm{le64}(|K_{\text{master}}|) \;\|\; K_{\text{master}} \;\|\; \mathrm{le64}(|a|) \;\|\; a\Big)
 $$
 
-where $\operatorname{le64}(\cdot)$ encodes byte length as an unsigned 64-bit little-endian integer.
+where $\mathrm{le64}(\cdot)$ encodes byte length as an unsigned 64-bit little-endian integer.
 
-**Proposition 1 (Injectivity of Encoding).** *The map $(K_{\text{master}}, a) \mapsto \operatorname{le64}(|K_{\text{master}}|) \mathbin{\|} K_{\text{master}} \mathbin{\|} \operatorname{le64}(|a|) \mathbin{\|} a$ is strictly injective.*
+**Proposition 1 (Injectivity of Encoding).** *The map $(K_{\text{master}}, a) \mapsto \mathrm{le64}(|K_{\text{master}}|) \mathbin{\|} K_{\text{master}} \mathbin{\|} \mathrm{le64}(|a|) \mathbin{\|} a$ is strictly injective.*
 
 *Proof.* Given the encoded byte string, the first 8 bytes uniquely determine $|K_{\text{master}}|$, which uniquely slices $K_{\text{master}}$ and locates the second 8-byte length prefix $|a|$, which uniquely slices $a$. Thus boundary ambiguities such as $(\texttt{"key"}, \texttt{"12"})$ vs. $(\texttt{"key1"}, \texttt{"2"})$ map to distinct inputs before hashing. $\square$
 
@@ -77,7 +77,7 @@ Hence $\int_{T_t} u_p^2 \, dV = 6 V_t \cdot \frac{2!}{5!} = \frac{2 V_t}{20}$ an
 Summing over all triangles gives the exact volume, centroid, and covariance of $\Omega$:
 
 $$
-\operatorname{Vol}(\Omega) = \sum_{t \in F} V_t, \qquad \mu = \frac{1}{\operatorname{Vol}(\Omega)} \sum_{t \in F} V_t \mu_t, \qquad \Sigma = \frac{1}{\operatorname{Vol}(\Omega)} \sum_{t \in F} M_{2,t} - \mu \mu^T
+\mathrm{Vol}(\Omega) = \sum_{t \in F} V_t, \qquad \mu = \frac{1}{\mathrm{Vol}(\Omega)} \sum_{t \in F} V_t \mu_t, \qquad \Sigma = \frac{1}{\mathrm{Vol}(\Omega)} \sum_{t \in F} M_{2,t} - \mu \mu^T
 $$
 
 For non-degenerate solids, $\Sigma$ is symmetric positive definite with eigendecomposition $\Sigma = Q_\Sigma \Lambda Q_\Sigma^T$. Its symmetric inverse square root is $\Sigma^{-1/2} = Q_\Sigma \Lambda^{-1/2} Q_\Sigma^T$. Every vertex is mapped to **whitened coordinates**:
@@ -86,11 +86,11 @@ $$
 u_i = \Sigma^{-1/2}(v_i - \mu), \qquad r_i = \|u_i\|_2 = \sqrt{(v_i - \mu)^T \Sigma^{-1} (v_i - \mu)}
 $$
 
-*(Fallback for open shells: when $|\operatorname{Vol}(\Omega)|$ is degenerate, `submark` falls back to exact triangle-area-weighted surface moments, which satisfy the same invariance for all similarity transforms and approximate affine invariance.)*
+*(Fallback for open shells: when $|\mathrm{Vol}(\Omega)|$ is degenerate, `submark` falls back to exact triangle-area-weighted surface moments, which satisfy the same invariance for all similarity transforms and approximate affine invariance.)*
 
 ### 2.2 Theorem 1 — Strict Affine, Reflection, Winding & Subdivision Invariance
 
-**Theorem 1.** *Let $\mathcal{M} = (V, F)$ be a closed mesh enclosing $\Omega$ with $\operatorname{Vol}(\Omega) \neq 0$ and $\Sigma \succ 0$. Apply any invertible affine transformation $v'_i = A v_i + b$ ($A \in GL(3, \mathbb{R})$, $b \in \mathbb{R}^3$, including anisotropic scaling, shear, rotation, and reflection $\det A < 0$), any vertex permutation $\pi$, and any global triangle winding inversion. Then the whitened radii are strictly invariant:*
+**Theorem 1.** *Let $\mathcal{M} = (V, F)$ be a closed mesh enclosing $\Omega$ with $\mathrm{Vol}(\Omega) \neq 0$ and $\Sigma \succ 0$. Apply any invertible affine transformation $v'_i = A v_i + b$ ($A \in GL(3, \mathbb{R})$, $b \in \mathbb{R}^3$, including anisotropic scaling, shear, rotation, and reflection $\det A < 0$), any vertex permutation $\pi$, and any global triangle winding inversion. Then the whitened radii are strictly invariant:*
 
 $$
 r'_{\pi(i)} = \|u'_{\pi(i)}\|_2 = \|u_i\|_2 = r_i \qquad \forall i \in \{0, \dots, n-1\}
@@ -99,15 +99,15 @@ $$
 *Furthermore, any flat planar subdivision (e.g., asymmetric 1-to-4 midpoint refinement on a subset of faces) preserves $\mu$, $\Sigma$, and $r_i$ identically for all original vertices.*
 
 *Proof.*
-1. **Winding & reflection sign cancellation:** Reversing all triangle orientations multiplies every $V_t$ and $M_{2,t}$ by $-1$; reflecting space ($\det A < 0$) multiplies the Jacobian by $\operatorname{sgn}(\det A) = -1$. In both cases, the global factor $\pm 1$ cancels identically between the numerators and $\operatorname{Vol}(\Omega')$ in $\mu'$ and $\Sigma'$.
+1. **Winding & reflection sign cancellation:** Reversing all triangle orientations multiplies every $V_t$ and $M_{2,t}$ by $-1$; reflecting space ($\det A < 0$) multiplies the Jacobian by $\mathrm{sgn}(\det A) = -1$. In both cases, the global factor $\pm 1$ cancels identically between the numerators and $\mathrm{Vol}(\Omega')$ in $\mu'$ and $\Sigma'$.
 2. **Transformation of moments:** Under $x' = Ax + b$, $dV' = |\det A|\, dV$, so:
 
 $$
-\mu' = \frac{1}{|\det A|\operatorname{Vol}(\Omega)} \int_\Omega (Ax + b)\,|\det A|\,dV = A\mu + b
+\mu' = \frac{1}{|\det A|\mathrm{Vol}(\Omega)} \int_\Omega (Ax + b)\,|\det A|\,dV = A\mu + b
 $$
 
 $$
-\Sigma' = \frac{1}{|\det A|\operatorname{Vol}(\Omega)} \int_\Omega A(x - \mu)(x - \mu)^T A^T\,|\det A|\,dV = A \Sigma A^T
+\Sigma' = \frac{1}{|\det A|\mathrm{Vol}(\Omega)} \int_\Omega A(x - \mu)(x - \mu)^T A^T\,|\det A|\,dV = A \Sigma A^T
 $$
 
 3. **Orthogonality in whitened space:** Define $R = (\Sigma')^{-1/2} A \Sigma^{1/2}$. Then:
@@ -123,7 +123,7 @@ u'_i = (\Sigma')^{-1/2}(v'_i - \mu') = (\Sigma')^{-1/2} A (v_i - \mu) = R \Sigma
 $$
 
 Because $R \in O(3)$ preserves Euclidean norms, $r'_i = \|R u_i\|_2 = \|u_i\|_2 = r_i$.
-4. **Vertex permutation & flat subdivision:** The sums over $F$ are invariant to vertex/face reindexing. Planar subdivision replaces a triangle by coplanar sub-triangles whose union is the exact same region $\Omega$, leaving $\operatorname{Vol}(\Omega)$, $\mu$, and $\Sigma$ unchanged. $\square$
+4. **Vertex permutation & flat subdivision:** The sums over $F$ are invariant to vertex/face reindexing. Planar subdivision replaces a triangle by coplanar sub-triangles whose union is the exact same region $\Omega$, leaving $\mathrm{Vol}(\Omega)$, $\mu$, and $\Sigma$ unchanged. $\square$
 
 ---
 
@@ -139,7 +139,7 @@ $$
 t_i = \frac{r_i - (r_{\text{lo}} + k \Delta r)}{\Delta r} \in [0, 1)
 $$
 
-Each vertex is weighted by its **barycentric surface area in whitened space** $w_i = \frac{1}{3}\sum_{t \ni i} \operatorname{Area}_u(t)$ (invariant to $R \in O(3)$ and robust against asymmetric subdivision). The weighted bin mean is:
+Each vertex is weighted by its **barycentric surface area in whitened space** $w_i = \frac{1}{3}\sum_{t \ni i} \mathrm{Area}_u(t)$ (invariant to $R \in O(3)$ and robust against asymmetric subdivision). The weighted bin mean is:
 
 $$
 \bar{t}_k = \frac{\sum_{i \in B_k} w_i t_i}{\sum_{i \in B_k} w_i}
@@ -176,7 +176,7 @@ At $t = 0$ and $t = 1$, $\sin(2\pi t) = 0$, hence $f'_k(0) = f'_k(1) = 1$. Since
 **Proposition 2 (Exact Closed-Form Informed Embedding).** *Because $f_k(t)$ is affine-linear in $\beta_k$, the exact parameter shifting the weighted bin mean $\bar{t}_k$ to target $\tau_k = \frac{1}{2} + b_k \delta_{\text{target}}$ is obtained in $O(1)$ without numerical root-finding:*
 
 $$
-\beta_k^{\star} = \operatorname{clamp}\!\left(\frac{\tau_k - \bar{t}_k}{\bar{s}_k},\; -\beta_{\max},\; +\beta_{\max}\right), \qquad \bar{s}_k = \frac{\sum_{i \in B_k} w_i \sin^2(\pi t_i)}{\sum_{i \in B_k} w_i}
+\beta_k^{\star} = \mathrm{clamp}\!\left(\frac{\tau_k - \bar{t}_k}{\bar{s}_k},\; -\beta_{\max},\; +\beta_{\max}\right), \qquad \bar{s}_k = \frac{\sum_{i \in B_k} w_i \sin^2(\pi t_i)}{\sum_{i \in B_k} w_i}
 $$
 
 *Proof.* By linearity of the weighted sum:
@@ -197,7 +197,7 @@ $$
 d_k = \bar{t}_k - \bar{t}_{\text{global}} \qquad \left(\sum_{k \in V} d_k = 0\right)
 $$
 
-For a candidate key with signs $b_k \in \{-1, +1\}$, define signed observations $x_k = b_k d_k$. The one-sample Student-$t$ statistic with $\nu = m - 1 degrees of freedom is:
+For a candidate key with signs $b_k \in \{-1, +1\}$, define signed observations $x_k = b_k d_k$. The one-sample Student-$t$ statistic with $\nu = m - 1$ degrees of freedom is:
 
 $$
 t_{\text{rad}} = \frac{\bar{x}}{s_x / \sqrt{m}}, \qquad \bar{x} = \frac{1}{m}\sum_{k \in V} x_k, \qquad s_x^2 = \frac{1}{m - 1}\sum_{k \in V} (x_k - \bar{x})^2
@@ -241,7 +241,7 @@ $$
 3. **Uniform normalized resampling:** Resample $\omega(t)$ onto $M$ uniform normalized samples $\tau_n = \frac{n}{M - 1} \in [0, 1]$ ($n = 0, \dots, M - 1$, default $M = 64$), then compute the 3-channel orthonormal DCT-II:
 
 $$
-C_k = \operatorname{DCT\text{-}II}(\omega)_k \in \mathbb{R}^3, \qquad E_k = \|C_k\|_2^2, \qquad k = 0, \dots, M - 1
+C_k = \text{DCT-II}(\omega)_k \in \mathbb{R}^3, \qquad E_k = \|C_k\|_2^2, \qquad k = 0, \dots, M - 1
 $$
 
 **Theorem 3 (Bi-Invariance on $SO(3)$ & Time-Scaling Invariance).** *The band energies $\{E_k\}$ are strictly invariant to:*
@@ -256,7 +256,7 @@ $$
 (q'_0)^{-1} q'_i = R_R^{-1} q_0^{-1} R_L^{-1} R_L q_i R_R = R_R^{-1} (q_0^{-1} q_i) R_R
 $$
 
-In the Lie algebra $\mathfrak{so}(3)$, group conjugation corresponds to the adjoint action $\log_{SO(3)}(R_R^{-1} g R_R) = \mathbf{R}_R^T \log_{SO(3)}(g)$, where $\mathbf{R}_R \in SO(3)$ is a time-independent $3 \times 3$ orthogonal matrix. Because $\operatorname{DCT\text{-}II}$ is a linear operator acting along the temporal index $n$, it commutes with $\mathbf{R}_R^T$:
+In the Lie algebra $\mathfrak{so}(3)$, group conjugation corresponds to the adjoint action $\log_{SO(3)}(R_R^{-1} g R_R) = \mathbf{R}_R^T \log_{SO(3)}(g)$, where $\mathbf{R}_R \in SO(3)$ is a time-independent $3 \times 3$ orthogonal matrix. Because $\text{DCT-II}$ is a linear operator acting along the temporal index $n$, it commutes with $\mathbf{R}_R^T$:
 
 $$
 C'_k = \mathbf{R}_R^T C_k \implies E'_k = \|\mathbf{R}_R^T C_k\|_2^2 = \|C_k\|_2^2 = E_k
@@ -275,10 +275,10 @@ $$
 Given secret sign $b_j \in \{-1, +1\}$ and dither $d_j \in [0, 2\Delta)$, the target QIM lattice is:
 
 $$
-t_{0,j} = d_j + \frac{1 + b_j}{2}\Delta, \qquad k^*_j = \operatorname{round}\!\left(\frac{y_j - t_{0,j}}{2\Delta}\right), \qquad y^*_j = t_{0,j} + 2\Delta k^*_j
+t_{0,j} = d_j + \frac{1 + b_j}{2}\Delta, \qquad k^*_j = \mathrm{round}\!\left(\frac{y_j - t_{0,j}}{2\Delta}\right), \qquad y^*_j = t_{0,j} + 2\Delta k^*_j
 $$
 
-Setting $\delta_j = \operatorname{clamp}(y^*_j - y_j, -\Delta, +\Delta)$ and scaling the paired DCT vectors by $g_{2j} = e^{+0.25\delta_j}$ and $g_{2j+1} = e^{-0.25\delta_j}$ shifts the squared norms by $e^{\pm 0.5\delta_j}$, yielding exact log-ratio locking:
+Setting $\delta_j = \mathrm{clamp}(y^*_j - y_j, -\Delta, +\Delta)$ and scaling the paired DCT vectors by $g_{2j} = e^{+0.25\delta_j}$ and $g_{2j+1} = e^{-0.25\delta_j}$ shifts the squared norms by $e^{\pm 0.5\delta_j}$, yielding exact log-ratio locking:
 
 $$
 y'_j = \ln\!\left(\frac{e^{+0.5\delta_j} E_{2j}}{e^{-0.5\delta_j} E_{2j+1}}\right) = y_j + \delta_j
@@ -304,7 +304,7 @@ When $y_{b,j} = t_{0,j} + 2\Delta k^*$, the phase equals $\frac{\pi(1+b_j)}{2} +
 
 **Theorem 4 (Naive Pooling Fails on Watermarked $H_0$; Per-Pair Student-$t$ Restores Calibration).**
 *Suppose $B$ bones in a clip are watermarked under key $K^\star$ (sharing $(b_j^\star, d_j^\star)$ across bones) and tested against an independent wrong key $K \neq K^\star$.*
-1. *The naive pooled z-score $Z_{\text{naive}} = \frac{\sum_{b=1}^B \sum_{j=0}^{P-1} s_{b,j}}{\sqrt{0.5 B P}}$ suffers variance inflation $\operatorname{Var}_{H_0}(Z_{\text{naive}}) \to B$ (standard deviation $\sqrt{B}$, causing catastrophic false positives).*
+1. *The naive pooled z-score $Z_{\text{naive}} = \frac{\sum_{b=1}^B \sum_{j=0}^{P-1} s_{b,j}}{\sqrt{0.5 B P}}$ suffers variance inflation $\mathrm{Var}_{H_0}(Z_{\text{naive}}) \to B$ (standard deviation $\sqrt{B}$, causing catastrophic false positives).*
 2. *Aggregating by frequency pair first,*
 
 $$
@@ -317,16 +317,16 @@ $$
 1. Under $K^\star$, every bone's log-ratio satisfies $y_{b,j} = t_{0,j}^\star + 2\Delta k_{b,j} + \epsilon_{b,j}$. Evaluated against wrong key $(b_j, d_j)$, the modulo-$2\Delta$ phase is identical across all $B$ bones (up to noise $\epsilon_{b,j}$):
 
 $$
-\phi_{b,j} = \frac{\pi}{\Delta}(y_{b,j} - d_j) \equiv \underbrace{\frac{\pi}{\Delta}(t_{0,j}^\star - d_j)}_{\Phi_j \sim \operatorname{Unif}[0, 2\pi)} + \frac{\pi}{\Delta}\epsilon_{b,j} \pmod{2\pi}
+\phi_{b,j} = \frac{\pi}{\Delta}(y_{b,j} - d_j) \equiv \underbrace{\frac{\pi}{\Delta}(t_{0,j}^\star - d_j)}_{\Phi_j \sim \mathrm{Unif}[0, 2\pi)} + \frac{\pi}{\Delta}\epsilon_{b,j} \pmod{2\pi}
 $$
 
-As $\epsilon_{b,j} \to 0$, all $B$ bones vote in lockstep: $\sum_{b=1}^B s_{b,j} = B s_{1,j}$, where $\operatorname{Var}(s_{1,j}) = \mathbb{E}[\cos^2 \Phi_j] = \frac{1}{2}$. Across the $P$ independent pairs:
+As $\epsilon_{b,j} \to 0$, all $B$ bones vote in lockstep: $\sum_{b=1}^B s_{b,j} = B s_{1,j}$, where $\mathrm{Var}(s_{1,j}) = \mathbb{E}[\cos^2 \Phi_j] = \frac{1}{2}$. Across the $P$ independent pairs:
 
 $$
-\operatorname{Var}(Z_{\text{naive}}) = \frac{\sum_{j=0}^{P-1} B^2 \cdot \frac{1}{2}}{0.5 B P} = B \implies \operatorname{Std}(Z_{\text{naive}}) = \sqrt{B}
+\mathrm{Var}(Z_{\text{naive}}) = \frac{\sum_{j=0}^{P-1} B^2 \cdot \frac{1}{2}}{0.5 B P} = B \implies \mathrm{Std}(Z_{\text{naive}}) = \sqrt{B}
 $$
 
-*(Empirically verified in `test_animation`: for $B = 6$ bones, naive pooling yields $\widehat{\operatorname{Std}} = 2.51 \approx \sqrt{6} = 2.45$.)*
+*(Empirically verified in `test_animation`: for $B = 6$ bones, naive pooling yields $\widehat{\mathrm{Std}} = 2.51 \approx \sqrt{6} = 2.45$.)*
 
 2. Because $(b_j, d_j)$ are drawn independently across pairs $j = 0, \dots, P - 1$, the pair averages $X_0, \dots, X_{P-1}$ are independent, zero-mean, symmetric random variables with common unknown variance $\sigma_X^2 \in \left[\frac{1}{2B}, \frac{1}{2}\right]$ depending on the inter-bone correlation $\rho$. In $t_{\text{anim}} = \bar{X} / (s_X / \sqrt{P})$, the unknown scale factor $\sigma_X$ cancels identically, and $p_{\text{anim}} = \mathbb{P}(T_{P-1} \ge t_{\text{anim}})$ controls the false-positive rate for any $\rho \in [0, 1]$. $\square$
 
@@ -345,17 +345,17 @@ After welding coincident vertex positions (merging UV/normal seams while keeping
 Let $\mathcal{R} = \{K_1, \dots, K_N\}$ be a registry of $N$ candidate keys and $\alpha$ be the target FWER (default $\alpha = 10^{-4}$). Each pair (sub-mesh $c \in \{1, \dots, M\}$, key $k \in \{1, \dots, N\}$) produces a valid $p$-value satisfying $\mathbb{P}_{H_0}(p_{c, k} \le u) \le u$ for all $u \in [0, 1]$. Declaring a match when $p_{c, k} < \frac{\alpha}{M N}$ guarantees:
 
 $$
-\operatorname{FWER} = \mathbb{P}_{H_0}\!\left(\bigcup_{c=1}^{M} \bigcup_{k=1}^{N} \left\{p_{c, k} \le \frac{\alpha}{M N}\right\}\right) \le \sum_{c=1}^{M} \sum_{k=1}^{N} \mathbb{P}_{H_0}\!\left(p_{c, k} \le \frac{\alpha}{M N}\right) \le M N \cdot \frac{\alpha}{M N} = \alpha
+\mathrm{FWER} = \mathbb{P}_{H_0}\!\left(\bigcup_{c=1}^{M} \bigcup_{k=1}^{N} \left\{p_{c, k} \le \frac{\alpha}{M N}\right\}\right) \le \sum_{c=1}^{M} \sum_{k=1}^{N} \mathbb{P}_{H_0}\!\left(p_{c, k} \le \frac{\alpha}{M N}\right) \le M N \cdot \frac{\alpha}{M N} = \alpha
 $$
 
 Crucially, Boole's inequality requires **no independence assumption** between the full mesh and its components, nor among keys tested on the same mesh.
 
 ### 5.3 Exact Closed-Form Fisher Combination (Two Independent Channels)
 
-When combining two independent domain-separated channels (e.g., radial $p_1$ and spectral $p_2$, or mesh and animation), under $H_0$ we have $p_1, p_2 \stackrel{\text{i.i.d.}}{\sim} \operatorname{Unif}(0, 1)$, so $-2\ln p_i \sim \operatorname{Exp}(1/2) = \chi^2_2$. Their sum follows a chi-squared distribution with 4 degrees of freedom:
+When combining two independent domain-separated channels (e.g., radial $p_1$ and spectral $p_2$, or mesh and animation), under $H_0$ we have $p_1, p_2 \stackrel{\text{i.i.d.}}{\sim} \mathrm{Unif}(0, 1)$, so $-2\ln p_i \sim \mathrm{Exp}(1/2) = \chi^2_2$. Their sum follows a chi-squared distribution with 4 degrees of freedom:
 
 $$
-X = -2(\ln p_1 + \ln p_2) \sim \chi^2_4 = \operatorname{Gamma}(k = 2, \theta = 2)
+X = -2(\ln p_1 + \ln p_2) \sim \chi^2_4 = \mathrm{Gamma}(k = 2, \theta = 2)
 $$
 
 Its survival function admits an exact elementary closed form:

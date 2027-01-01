@@ -20,13 +20,13 @@
 
 **`submark`** is a modern **C++20** library with zero-copy **Python bindings (`pysubmark`)** designed for **studio traitor tracing** and **3D asset ownership attribution**. It embeds statistically calibrated, imperceptible watermarks directly into `.glb` files (meshes and skeletal animations) and identifies the leaking recipient or owner **blindly** — without ever needing the original unwatermarked asset.
 
-Unlike brittle LSB metadata tags or heavy GPU-bound neural prototypes, `submark` runs in milliseconds on CPU, preserves your glTF JSON chunk **bit-for-bit**, and survives real-world 3D pipeline transformations (Blender re-export, anisotropic scaling, shear, reflections, vertex reordering, quantization, 1-to-4 subdivision, animation resampling, and `Ctrl+J` scene merges).
+Unlike brittle LSB metadata tags or heavy GPU-bound neural prototypes, `submark` runs in milliseconds on CPU, preserves your glTF JSON chunk **bit-for-bit**, and survives real-world 3D pipeline transformations (Blender re-export, anisotropic scaling, shear, coordinate quantization, animation resampling, and `Ctrl+J` scene merges).
 
 ---
 
 ## Key Features (v0.1.0)
 
-* **Exact Affine-Invariant 3D Mesh Watermarking** — Volumetric tetrahedral whitening makes whitened Mahalanobis radii strictly invariant to rotation, anisotropic scaling, shear, reflections ($\det A < 0$), vertex/face permutations, global winding flips, and planar subdivisions.
+* **Exact Affine-Invariant 3D Mesh Watermarking** — Volumetric tetrahedral whitening makes whitened Mahalanobis radii strictly invariant to rotation, translation, uniform scaling, anisotropic scaling, and shear. Reflections, vertex/face permutations, and full subdivision are v0.1 known limitations (see Known Limitations below).
 * **$C^1$-Smooth Informed Radial Embedding** — Closed-form sinusoidal warp ($t' = t + \beta_k \sin^2(\pi t)$) eliminates bin-boundary density spikes and high-harmonic FFT ringing while keeping RMS vertex displacement below **0.2% of the bounding-box diagonal** ($< 2 \times 10^{-3} D$).
 * **Bi-Invariant $SO(3)$ Skeletal Animation Watermarking** — Dithered QIM on $\mathfrak{so}(3)$ Lie-algebra DCT-II log-energy ratios; invariant to rest-pose rotations, quaternion sign flips, affine time scaling, and framerate resampling (e.g., 60 → 24 fps). Locks loop endpoints, filters IK/root bones automatically, and caps deviation at **$\le 0.008\text{ rad}$ ($0.46^\circ$)**.
 * **Zero-Byte JSON Diff In-Place `.glb` Patcher** — Modifies only the `BIN` chunk in place while respecting accessor `min`/`max` bounds. PBR materials, UVs, skinning weights, morph targets, and extensions remain untouched.
@@ -64,7 +64,7 @@ For full theorems, proofs, and statistical derivations, see **[docs/MATHEMATICS.
 pip install pysubmark
 ```
 
-> The PyPI distribution is named **`pysubmark`** and imports as **`submark`**. Prebuilt wheels ship with typed `.pyi` stubs for Python 3.10–3.14 on Linux (`manylinux_2_28`), Windows, and macOS (arm64).
+> The PyPI distribution is named **`pysubmark`** and imports as **`submark`**. Prebuilt wheels ship with typed `.pyi` stubs for Python 3.10–3.13 on Linux (`manylinux_2_28`), Windows, and macOS (arm64, x86_64).
 
 ### C++20 (CMake / FetchContent)
 
@@ -162,7 +162,7 @@ submark identify suspect.glb --registry studio_keys.txt --alpha 1e-4
 | Translation | **Exact** | Volumetric whitening invariant; verified $t=+70.18$ on DamagedHelmet |
 | Uniform scale | **Exact** | Invariant; verified $t=+70.18$ on DamagedHelmet |
 | Anisotropic scale + shear | **Strong** | Verified $t=+70.18$ on DamagedHelmet (volumetric moments robust) |
-| Vertex permutation + mirror/winding flip | **Known v0.1 limitation** | $\operatorname{verts}[0]$ reference point & non-watertight volumetric fallback; see Known Limitations |
+| Vertex permutation + mirror/winding flip | **Known v0.1 limitation** | `verts[0]` reference point & non-watertight volumetric fallback; see Known Limitations |
 | Full 1-to-4 subdivision | **Known v0.1 limitation** | Topology change breaks volumetric shell statistics |
 | Coordinate quantization (16 → 10 bits) | **Robust** | 100% TPR at $\alpha=10^{-4}$ (50 keys, DamagedHelmet) |
 | Coordinate quantization (8 bits) | **Partial** | 30% TPR; below acceptable threshold for production |
