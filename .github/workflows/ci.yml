@@ -10,8 +10,32 @@ on:
   workflow_dispatch:
 
 jobs:
+  preflight:
+    name: Preflight (release de-dup)
+    runs-on: ubuntu-latest
+    outputs:
+      heavy: ${{ steps.check.outputs.heavy }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: check
+        shell: bash
+        run: |
+          # A release tag and its branch push point at the same commit and would
+          # otherwise trigger two full builds. Keep the heavy work (tests/wheels)
+          # only on the tag run; the branch run just records a cheap green check.
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            echo "heavy=true" >> "$GITHUB_OUTPUT"
+          elif git tag --points-at HEAD | grep -q '^v'; then
+            echo "heavy=false" >> "$GITHUB_OUTPUT"
+            echo "Commit is tagged (${GITHUB_REF}) — heavy jobs skipped on this run."
+          else
+            echo "heavy=true" >> "$GITHUB_OUTPUT"
+          fi
+
   cpp-tests:
     name: C++ tests (${{ matrix.os }})
+    needs: preflight
+    if: needs.preflight.outputs.heavy == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -31,6 +55,8 @@ jobs:
 
   build-sdist:
     name: Build sdist
+    needs: preflight
+    if: needs.preflight.outputs.heavy == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -48,6 +74,8 @@ jobs:
 
   build-wheels:
     name: Build wheels (${{ matrix.os }})
+    needs: preflight
+    if: needs.preflight.outputs.heavy == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -58,6 +86,9 @@ jobs:
       - uses: pypa/cibuildwheel@v2.22
         env:
           CIBUILDWHEEL: "1"
+          # 32-bit Windows wheels have no numpy wheel -> pip would compile numpy
+          # from source during the wheel-test step and fail. Skip win32.
+          CIBW_SKIP: cp*-win32
       - uses: actions/upload-artifact@v4
         with:
           name: dist-wheels-${{ matrix.os }}
@@ -65,8 +96,8 @@ jobs:
 
   publish-pypi:
     name: Publish to PyPI (Trusted Publishers OIDC)
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [cpp-tests, build-sdist, build-wheels]
+    if: startsWith(github.ref, 'refs/tags/v') && needs.preflight.outputs.heavy == 'true'
+    needs: [preflight, cpp-tests, build-sdist, build-wheels]
     runs-on: ubuntu-latest
     environment:
       name: pypi
