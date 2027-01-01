@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(submark VERSION 0.1.0 LANGUAGES CXX)
+project(submark VERSION 0.1.1 LANGUAGES CXX)
 
 # ---------------------------------------------------------------------------
 # submark — blind, key-driven statistical watermarking for 3D assets.

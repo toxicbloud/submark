@@ -24,9 +24,9 @@ Unlike brittle LSB metadata tags or heavy GPU-bound neural prototypes, `submark`
 
 ---
 
-## Key Features (v0.1.0)
+## Key Features (v0.1.1)
 
-* **Exact Affine-Invariant 3D Mesh Watermarking** — Volumetric tetrahedral whitening makes whitened Mahalanobis radii strictly invariant to rotation, translation, uniform scaling, anisotropic scaling, and shear. Reflections, vertex/face permutations, and full subdivision are v0.1 known limitations (see Known Limitations below).
+* **Exact Affine-Invariant 3D Mesh Watermarking** — Centroid-referenced volumetric tetrahedral whitening makes whitened Mahalanobis radii strictly invariant to rotation, translation, uniform scaling, anisotropic scaling, shear, reflection ($\det A < 0$), vertex/face permutation, and global winding flips. Full subdivision remains a known limitation (see Known Limitations below).
 * **$C^1$-Smooth Informed Radial Embedding** — Closed-form sinusoidal warp ($t' = t + \beta_k \sin^2(\pi t)$) eliminates bin-boundary density spikes and high-harmonic FFT ringing while keeping RMS vertex displacement below **0.2% of the bounding-box diagonal** ($< 2 \times 10^{-3} D$).
 * **Bi-Invariant $SO(3)$ Skeletal Animation Watermarking** — Dithered QIM on $\mathfrak{so}(3)$ Lie-algebra DCT-II log-energy ratios; invariant to rest-pose rotations, quaternion sign flips, affine time scaling, and framerate resampling (e.g., 60 → 24 fps). Locks loop endpoints, filters IK/root bones automatically, and caps deviation at **$\le 0.008\text{ rad}$ ($0.46^\circ$)**.
 * **Zero-Byte JSON Diff In-Place `.glb` Patcher** — Modifies only the `BIN` chunk in place while respecting accessor `min`/`max` bounds. PBR materials, UVs, skinning weights, morph targets, and extensions remain untouched.
@@ -155,19 +155,19 @@ submark identify suspect.glb --registry studio_keys.txt --alpha 1e-4
 
 ---
 
-## Robustness Matrix (v0.1.0)
+## Robustness Matrix (v0.1.1)
 
 | Transformation / Attack | Status | Notes |
 | :--- | :---: | :--- |
-| Translation | **Exact** | Volumetric whitening invariant; verified $t=+70.18$ on DamagedHelmet |
-| Uniform scale | **Exact** | Invariant; verified $t=+70.18$ on DamagedHelmet |
-| Anisotropic scale + shear | **Strong** | Verified $t=+70.18$ on DamagedHelmet (volumetric moments robust) |
-| Vertex permutation + mirror/winding flip | **Known v0.1 limitation** | `verts[0]` reference point & non-watertight volumetric fallback; see Known Limitations |
-| Full 1-to-4 subdivision | **Known v0.1 limitation** | Topology change breaks volumetric shell statistics |
+| Translation | **Exact** | Volumetric whitening invariant; verified $t=+13.45$ on DamagedHelmet |
+| Uniform scale | **Exact** | Invariant by construction (volumetric moments) |
+| Affine + shear + mirror + vertex permutation + winding flip | **Exact** | 100% TPR (50 pos / 500 neg trials) on DamagedHelmet and closed mesh; Registry Top-1 20/20; H0 0/1000 FP |
+| Full 1-to-4 subdivision | **Known limitation** | Topology change breaks volumetric shell statistics (2% TPR on DamagedHelmet) |
 | Coordinate quantization (16 → 10 bits) | **Robust** | 100% TPR at $\alpha=10^{-4}$ (50 keys, DamagedHelmet) |
-| Coordinate quantization (8 bits) | **Partial** | 30% TPR; below acceptable threshold for production |
-| Gaussian noise ($\sigma = 0.05\%\,D$) | **Partial** | 78% TPR; degrades at $\sigma = 0.10\%\,D$ (20% TPR) |
-| Half-mesh 1-to-4 subdivision | **Partial** | 72% TPR; full subdivision not robust in v0.1 |
+| 10-bit quant + affine + perm | **Robust** | 100% TPR (DamagedHelmet and closed mesh) |
+| Coordinate quantization (8 bits) | **Partial** | 52% TPR on DamagedHelmet / 98% on closed mesh; below acceptable threshold for production |
+| Gaussian noise ($\sigma = 0.05\%\,D$) | **Partial** | 74% TPR on DamagedHelmet, 96% on closed mesh; degrades at $\sigma = 0.10\%\,D$ |
+| Half-mesh 1-to-4 subdivision | **Partial** | 98% TPR on closed mesh; sensitive on open meshes (DamagedHelmet) |
 | Scene hierarchy nesting (glTF multi-node) | **Exact** | Each mesh primitive evaluated independently |
 | Blender `Ctrl+J` / static mesh join | **Robust** | Union-Find component splitting + Bonferroni FWER |
 | Animation rest-pose rotation, sign flips, 60 → 24 fps | **Robust** | Bi-invariant $\mathfrak{so}(3)$ DCT-II energy ratios |
@@ -179,11 +179,10 @@ submark identify suspect.glb --registry studio_keys.txt --alpha 1e-4
 
 ## Known Limitations & Security Notes
 
-* **Vertex permutation & mirror/winding flip (v0.1.0):** The volumetric whitening path uses `verts[0]` as the reference point for tetrahedra integration, making the statistic sensitive to vertex reordering and winding flips. For watertight meshes this is a known limitation; open meshes (e.g., DamagedHelmet with 1820 boundary edges) use the volumetric path despite non-manifold topology, leading to $t \approx 0.94$ under permutation+mirror attacks. A recentering fix (centroid-based reference) is planned for v0.2.
-* **Full 1-to-4 subdivision (v0.1.0):** Subdividing all triangles changes the mesh topology and breaks the volumetric shell statistics ($t \approx 0.28$). Half-mesh subdivision retains partial survival (72% TPR) because unsplit triangles preserve the original volumetric moments. Full-subdivision robustness is planned via area-weighted whitened shell statistics in v0.2.
+* **Full 1-to-4 subdivision (v0.1.1):** Subdividing all triangles changes the mesh topology and breaks the volumetric shell statistics (2% TPR on DamagedHelmet). Half-mesh subdivision survives at 98% TPR on closed meshes but is sensitive on open meshes. Full-subdivision robustness is planned via area-weighted whitened shell statistics in v0.2.
 * **Spectral LBO Channel (Experimental Opt-In):** `HybridConfig.enable_spectral` defaults to `False` in v0.1.0. While the cotangent LBO + `Spectra` channel is compiled and available via opt-in (`enable_spectral=True` / `--spectral`), smooth quasi-spherical meshes exhibit eigenvalue crossings under blind recomputation. A fixed-point / detector-as-oracle solver is planned for v0.2.
 * **Symmetric Secret Keys by Design:** `submark` intentionally does not ship public-key detection. Exposing a local blind detector to an adversary enables iterative *sensitivity/oracle attacks* that walk to the decision boundary and erase the mark with negligible distortion. Keep master/asset keys private (or behind a rate-limited server endpoint).
-* **Open Shells:** Volumetric whitening requires a closed manifold solid; open surfaces automatically fall back to area-weighted surface moments (exact for similarity transforms, approximate for strong anisotropic shear).
+* **Open Shells:** The centroid-referenced volumetric path is affine-equivariant for both closed and open meshes, but half/full subdivision still degrades open-shell statistics; closed-manifold solids give the tightest calibration.
 
 ---
 

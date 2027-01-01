@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "pysubmark"
-version = "0.1.0"
+version = "0.1.1"
 description = "Blind, key-driven statistical watermarking for 3D meshes and animations (.glb)"
 readme = "README.md"
 license = "MIT"

@@ -1,4 +1,4 @@
-"""Type stubs for the native `_submark` nanobind module (pysubmark 0.1.0)."""
+"""Type stubs for the native `_submark` nanobind module (pysubmark 0.1.1)."""
 
 from __future__ import annotations
 
@@ -125,8 +125,8 @@ class AnimConfig:
 
 
 class GlbPatchOptions:
-    watermark: bool
-    animation: bool
+    watermark: HybridConfig
+    animation: AnimConfig
     clamp_to_accessor_bounds: bool
     min_mesh_vertices: int
     embed_animations: bool

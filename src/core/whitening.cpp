@@ -72,9 +72,20 @@ Result<WhiteningFrame> compute_whitening(std::span<const Vec3d> verts, std::span
     if (diag <= 1e-15) return Result<WhiteningFrame>::failure(Status::DegenerateGeometry);
 
     if (!force_vertex_only && tris.size() >= 4) {
-        // Volumetric (signed tetrahedra) moments: invariant to arbitrary
-        // invertible affine maps A -> det(A) * M, hence robust to remeshing.
-        const EigenVec3 pref = to_eigen(verts[0]);
+        // Reference point for the signed-volume moments. Must be
+        // permutation-invariant and transform affinely with the vertices:
+        // the centroid mean is strictly affine-equivariant (under x -> A x + t
+        // every per-triangle determinant scales by det(A), which cancels in
+        // mu_rel = m1/total_vol and cov = M2/total_vol - mu mu^T), while
+        // verts[0] would break both invariances on open meshes.
+        EigenVec3 pref = EigenVec3::Zero();
+        for (const auto& p : verts) {
+            pref += to_eigen(p);
+        }
+        if (!verts.empty()) {
+            pref /= static_cast<double>(verts.size());
+        }
+
         double total_vol = 0.0;
         EigenVec3 m1 = EigenVec3::Zero();
         EigenMat3 M2 = EigenMat3::Zero();
