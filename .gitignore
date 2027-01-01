@@ -5,7 +5,13 @@ parsed3/
 parsed3_dbg/
 context/
 __pycache__/
-*.pyc
+*.pyc
+
+# Private working material — never commit
+*.pdf
+parse_gemini_pdf.py
+private/
+submark-private/
 *.egg-info/
 dist/
 wheelhouse/
