@@ -10,7 +10,7 @@ readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE", "THIRD_PARTY_LICENSES.md"]
 authors = [{ name = "Antonin R. Rousseau" }]
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 keywords = ["watermarking", "3d", "mesh", "gltf", "drm", "traitor-tracing"]
 classifiers = [
     "Development Status :: 3 - Alpha",
@@ -49,13 +49,14 @@ sdist.exclude = [
 ]
 
 [tool.cibuildwheel]
-build = "cp39-*"
-skip = ["pp-*", "*_i686", "*-musllinux_i686"]
+build = "cp310-* cp311-* cp312-* cp313-*"
+skip = "pp* *_i686 *-musllinux*"
 build-verbosity = 1
-test-command = "python -c \"import submark; print(submark.k_asset_key_bytes)\""
-
-[tool.cibuildwheel.linux]
-manylinux = "manylinux2014"
+test-command = 'python -c "import submark; assert submark.k_asset_key_bytes == 32"'
+manylinux-x86_64-image = "manylinux_2_28"
 
 [tool.cibuildwheel.macos]
-archs = ["x86_64", "arm64"]
+archs = ["arm64", "x86_64"]
+
+[tool.cibuildwheel.macos.environment]
+MACOSX_DEPLOYMENT_TARGET = "10.15"
