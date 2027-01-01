@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/logo.png" alt="submark logo" width="220" />
+  <img src="https://raw.githubusercontent.com/toxicbloud/submark/main/docs/assets/logo.png" alt="submark logo" width="220" />
 </p>
 
 <h1 align="center">submark</h1>
@@ -43,13 +43,13 @@ For full theorems, proofs, and statistical derivations, see **[docs/MATHEMATICS.
 ### In-Place `.glb` Fidelity & Displacement Heatmap
 
 <p align="center">
-  <img src="docs/assets/fidelity_comparison.png" alt="Original vs Watermarked GLB and Vertex Displacement Heatmap" width="100%" />
+  <img src="https://raw.githubusercontent.com/toxicbloud/submark/main/docs/assets/fidelity_comparison.png" alt="Original vs Watermarked GLB and Vertex Displacement Heatmap" width="100%" />
 </p>
 
 ### Robustness & $H_0$ Null Calibration
 
 <p align="center">
-  <img src="docs/assets/survival_curves.png" alt="Attack survival curves and H0 Student-t calibration" width="100%" />
+  <img src="https://raw.githubusercontent.com/toxicbloud/submark/main/docs/assets/survival_curves.png" alt="Attack survival curves and H0 Student-t calibration" width="100%" />
 </p>
 
 *(Figures are generated from the attack-benchmark CSV tables with `python benchmarks/plot_bench.py` — see `--help`.)*

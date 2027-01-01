@@ -11,18 +11,28 @@ license = "MIT"
 license-files = ["LICENSE", "THIRD_PARTY_LICENSES.md"]
 authors = [{ name = "Antonin R. Rousseau" }]
 requires-python = ">=3.10"
+dependencies = ["numpy>=1.24"]
 keywords = ["watermarking", "3d", "mesh", "gltf", "drm", "traitor-tracing"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Programming Language :: C++",
     "Topic :: Security",
+    "Typing :: Typed",
 ]
 
 [project.urls]
 Homepage = "https://github.com/toxicbloud/submark"
 Repository = "https://github.com/toxicbloud/submark"
+Documentation = "https://github.com/toxicbloud/submark/blob/main/docs/MATHEMATICS.md"
 Issues = "https://github.com/toxicbloud/submark/issues"
 
 [tool.scikit-build]
