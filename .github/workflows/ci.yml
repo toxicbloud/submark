@@ -1,11 +1,13 @@
 name: CI
 
 on:
+  # Only main and release tags run automatically (runner minutes are limited).
+  # Feature branches (e.g. dev) are tested manually:
+  #   gh workflow run ci.yml --ref dev
   push:
     branches: [main]
     tags: ["v*"]
-  pull_request:
-    branches: [main]
+  workflow_dispatch:
 
 jobs:
   cpp-tests:
